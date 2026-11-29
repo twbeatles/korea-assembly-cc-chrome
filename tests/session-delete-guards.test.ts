@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { SessionRecord } from "../src/core/subtitle-models";
+import { CAPTURE_OWNERSHIP_STORAGE_KEY } from "../src/content/runtime/capture-ownership";
+import {
+  deleteAllSessions,
+  deleteSessionLineage,
+  listSessions,
+  loadSession,
+  resetSessionStoreForTests,
+  saveSession,
+  updateRunningSession,
+} from "../src/storage/session-store";
+
+function buildSession(
+  id: string,
+  status: SessionRecord["status"],
+  lineageId = "lineage_guards",
+  segmentNumber = 1,
+): SessionRecord {
+  return {
+    id,
+    version: "3",
+    title: "법사위",
+    committeeName: "법제사법위원회",
+    sourceUrl: "https://assembly.webcast.go.kr/main/player.asp",
+    startedAt: "2026-03-10T09:00:00.000Z",
+    endedAt: status === "running" ? null : "2026-03-10T09:00:03.000Z",
+    createdAt: "2026-03-10T09:00:00.000Z",
+    updatedAt: "2026-03-10T09:00:03.000Z",
+    subtitleCount: 1,
+    charCount: 8,
+    status,
+    starred: false,
+    pinnedAt: null,
+    note: "",
+    lineageId,
+    segmentNumber,
+    entries: [
+      {
+        id: `${id}_entry`,
+        text: "테스트 자막",
+        timestamp: "2026-03-10T09:00:00.000Z",
+        startTime: "2026-03-10T09:00:00.000Z",
+        endTime: "2026-03-10T09:00:02.000Z",
+      },
+    ],
+  };
+}
+
+let storageState: Record<string, unknown>;
+
+function defineChromeMock(): void {
+  storageState = {};
+  Object.defineProperty(globalThis, "chrome", {
+    configurable: true,
+    value: {
+      storage: {
+        local: {
+          get: vi.fn(async (keys?: string | string[] | null) => {
+            if (typeof keys === "string") {
+              return { [keys]: storageState[keys] };
+            }
+            if (Array.isArray(keys)) {
+              return keys.reduce<Record<string, unknown>>((result, key) => {
+                result[key] = storageState[key];
+                return result;
+              }, {});
+            }
+            return { ...storageState };
+          }),
+          set: vi.fn(async (items: Record<string, unknown>) => {
+            Object.assign(storageState, items);
+          }),
+          remove: vi.fn(async (keys: string | string[]) => {
+            const normalized = Array.isArray(keys) ? keys : [keys];
+            normalized.forEach((key) => {
+              delete storageState[key];
+            });
+          }),
+        },
+      },
+    },
+  });
+}
+
+function seedLiveOwnership(sessionId: string, ageMs: number): void {
+  storageState[CAPTURE_OWNERSHIP_STORAGE_KEY] = {
+    ownerId: "tab-a",
+    updatedAt: Date.now() - ageMs,
+    sessionId,
+  };
+}
+
+describe("session delete guards", () => {
+  beforeEach(async () => {
+    defineChromeMock();
+    await resetSessionStoreForTests();
+  });
+
+  it("refuses lineage deletion while a segment is being captured live", async () => {
+    await saveSession(buildSession("seg_live_1", "saved"));
+    await saveSession(buildSession("seg_live_2", "saved"));
+    seedLiveOwnership("seg_live_1", 1_000);
+
+    await expect(deleteSessionLineage("lineage_guards")).rejects.toThrow(
+      "수집 중인 회의",
+    );
+    expect(await loadSession("seg_live_1")).toBeDefined();
+    expect(await loadSession("seg_live_2")).toBeDefined();
+  });
+
+  it("allows lineage deletion once the ownership snapshot is stale", async () => {
+    await saveSession(buildSession("seg_stale_1", "saved", "lineage_stale", 1));
+    seedLiveOwnership("seg_stale_1", 120_000);
+
+    await deleteSessionLineage("lineage_stale");
+
+    expect(await loadSession("seg_stale_1")).toBeUndefined();
+  });
+
+  it("refuses delete-all while a persisted running session exists", async () => {
+    await updateRunningSession(buildSession("running_1", "running"));
+    await saveSession(buildSession("saved_1", "saved"));
+
+    await expect(deleteAllSessions()).rejects.toThrow("수집 중인");
+
+    expect(await loadSession("running_1")).toBeDefined();
+    expect(await loadSession("saved_1")).toBeDefined();
+  });
+
+  it("refuses delete-all on live ownership alone before the first autosave", async () => {
+    await saveSession(buildSession("saved_2", "saved"));
+    seedLiveOwnership("unpersisted_running", 1_000);
+
+    await expect(deleteAllSessions()).rejects.toThrow("수집 중인");
+
+    expect(await loadSession("saved_2")).toBeDefined();
+  });
+
+  it("allows delete-all when nothing is being captured", async () => {
+    await saveSession(buildSession("saved_3", "saved"));
+    seedLiveOwnership("old_session", 120_000);
+
+    await deleteAllSessions();
+
+    await expect(listSessions({ limit: 10 })).resolves.toEqual([]);
+  });
+});

@@ -801,6 +801,10 @@ export default function App() {
               <strong>{getCaptureModeSummary(snapshot)}</strong>
             </div>
             <div className="meta-row">
+              <span>페이지 구조</span>
+              <strong>{snapshot?.diagnostics.structureWarning || "-"}</strong>
+            </div>
+            <div className="meta-row">
               <span>최근 저장</span>
               <strong>
                 {snapshot?.lastPersistedAt

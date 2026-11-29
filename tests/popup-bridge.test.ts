@@ -45,6 +45,8 @@ function buildSnapshot(): StatusSnapshot {
       filteredUnconfirmedCount: 0,
       rowKeySources: { class: 2 },
       fallbackCommitState: "idle",
+      selectorMissStreak: 0,
+      structureWarning: "",
     },
     hasPersistableContent: true,
   };

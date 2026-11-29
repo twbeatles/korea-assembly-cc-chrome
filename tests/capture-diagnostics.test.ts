@@ -3,6 +3,8 @@ import {
   formatCaptureDiagnosticsFramePath,
   getPersistabilityUserMessage,
   resolveCaptureSourceLabel,
+  resolveStructureWarning,
+  SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD,
 } from "../src/shared/capture-diagnostics";
 
 describe("capture diagnostics helpers", () => {
@@ -69,6 +71,8 @@ describe("capture diagnostics helpers", () => {
       filteredUnconfirmedCount: 0,
       rowKeySources: {},
       fallbackCommitState: "idle",
+      selectorMissStreak: 0,
+      structureWarning: "",
       segment: {
         lineageId: "lineage_1",
         segmentNumber: 2,
@@ -101,5 +105,60 @@ describe("capture diagnostics helpers", () => {
   it("maps persistability states to user-facing messages", () => {
     expect(getPersistabilityUserMessage("preview_only")).toContain("확정 전");
     expect(getPersistabilityUserMessage("duplicate")).toContain("중복");
+  });
+
+  it("warns about possible site structure changes on sustained selector misses", () => {
+    expect(
+      resolveStructureWarning({
+        captureMode: "structured",
+        observerActive: true,
+        selectorMissStreak: 100,
+      }),
+    ).toBe("");
+    expect(
+      resolveStructureWarning({
+        captureMode: "fallback",
+        observerActive: true,
+        selectorMissStreak: SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD - 1,
+      }),
+    ).toBe("");
+    expect(
+      resolveStructureWarning({
+        captureMode: "fallback",
+        observerActive: true,
+        selectorMissStreak: SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD,
+      }),
+    ).toContain("구조가 바뀌었을 수 있습니다");
+    expect(
+      resolveStructureWarning({
+        captureMode: "fallback",
+        observerActive: false,
+        selectorMissStreak: SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD,
+      }),
+    ).toContain("구조가 바뀌었을 수 있습니다");
+    expect(
+      resolveStructureWarning({
+        captureMode: "idle",
+        observerActive: false,
+        selectorMissStreak: 100,
+      }),
+    ).toBe("");
+  });
+
+  it("carries the miss streak and warning through the diagnostics snapshot", () => {
+    const diagnostics = buildCaptureDiagnostics({
+      captureMode: "fallback",
+      observerActive: false,
+      currentSelector: "#viewSubtit",
+      currentFramePath: [],
+      selectorMissStreak: SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD,
+    });
+
+    expect(diagnostics.selectorMissStreak).toBe(
+      SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD,
+    );
+    expect(diagnostics.structureWarning).toContain(
+      "구조가 바뀌었을 수 있습니다",
+    );
   });
 });

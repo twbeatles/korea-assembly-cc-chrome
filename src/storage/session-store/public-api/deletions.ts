@@ -155,6 +155,12 @@ import {
 } from "../fallback/storage";
 
 import { listSessionLineageSegments } from "./queries";
+import {
+  CAPTURE_OWNERSHIP_STALE_MS,
+  getChromeLocalOwnershipStorage,
+  isLiveCapturingSession,
+  readCaptureOwnership,
+} from "../../../content/runtime/capture-ownership";
 
 export async function deleteSession(id: string): Promise<void> {
   if (!id) {
@@ -201,22 +207,100 @@ async function deleteSessionUnlocked(id: string): Promise<void> {
   await bumpSessionLibraryRevision();
 }
 
+export const LIVE_CAPTURE_LINEAGE_DELETE_ERROR =
+  "수집 중인 회의는 삭제할 수 없습니다. 수집을 종료한 뒤 다시 시도하세요.";
+export const LIVE_CAPTURE_DELETE_ALL_ERROR =
+  "수집 중인 세션이 있어 전체 삭제를 할 수 없습니다. 수집을 종료한 뒤 다시 시도하세요.";
+const LINEAGE_DELETE_PARTIAL_ERROR =
+  "삭제 중 새 기록이 추가되어 일부가 남았습니다. 다시 삭제해 주세요.";
+const LINEAGE_DELETE_RECHECK_ROUNDS = 3;
+
+async function throwIfLineageCapturing(
+  segments: Array<Pick<SessionRecord, "id">>,
+): Promise<void> {
+  for (const segment of segments) {
+    if (segment?.id && (await isLiveCapturingSession(segment.id))) {
+      throw new Error(LIVE_CAPTURE_LINEAGE_DELETE_ERROR);
+    }
+  }
+}
+
+async function deleteSessionLineageUnlocked(lineageId: string): Promise<void> {
+  const segments = await listSessionLineageSegments(lineageId);
+  if (!segments.length) {
+    return;
+  }
+
+  await throwIfLineageCapturing(segments);
+  await Promise.all(segments.map((session) => deleteSession(session.id)));
+
+  for (let round = 0; round < LINEAGE_DELETE_RECHECK_ROUNDS; round += 1) {
+    const remaining = await listSessionLineageSegments(lineageId);
+    if (!remaining.length) {
+      return;
+    }
+    await throwIfLineageCapturing(remaining);
+    await Promise.all(remaining.map((session) => deleteSession(session.id)));
+  }
+
+  const leftover = await listSessionLineageSegments(lineageId);
+  if (leftover.length) {
+    throw new Error(LINEAGE_DELETE_PARTIAL_ERROR);
+  }
+}
+
 export async function deleteSessionLineage(lineageId: string): Promise<void> {
   const safeLineageId = typeof lineageId === "string" ? lineageId.trim() : "";
   if (!safeLineageId) {
     return;
   }
 
-  const segments = await listSessionLineageSegments(safeLineageId);
-  const ids = segments.map((session) => session.id);
-  if (!ids.length) {
-    return;
+  return enqueueSessionWrite(`lineage:${safeLineageId}`, () =>
+    deleteSessionLineageUnlocked(safeLineageId),
+  );
+}
+
+async function hasLiveCaptureActivity(): Promise<boolean> {
+  try {
+    const snapshot = await readCaptureOwnership(
+      getChromeLocalOwnershipStorage(),
+    );
+    if (
+      snapshot &&
+      Date.now() - snapshot.updatedAt <= CAPTURE_OWNERSHIP_STALE_MS
+    ) {
+      return true;
+    }
+  } catch {
+    // 소유권 조회 실패는 삭제 차단 사유가 아니다.
   }
 
-  await Promise.all(ids.map((id) => deleteSession(id)));
+  try {
+    const [indexedDbResult, fallbackRecords] = await Promise.all([
+      tryIndexedDb(async () => listAllIndexedDbSessions()),
+      listFallbackRecords({ limit: Number.MAX_SAFE_INTEGER }),
+    ]);
+    const persisted = [
+      ...(indexedDbResult.ok && indexedDbResult.value
+        ? indexedDbResult.value
+        : []),
+      ...fallbackRecords,
+    ];
+    if (persisted.some((record) => record?.status === "running")) {
+      return true;
+    }
+  } catch {
+    // 저장소 조회 실패는 삭제 차단 사유가 아니다.
+  }
+
+  return false;
 }
 
 export async function deleteAllSessions(): Promise<void> {
+  if (await hasLiveCaptureActivity()) {
+    throw new Error(LIVE_CAPTURE_DELETE_ALL_ERROR);
+  }
+
   const errors: string[] = [];
   let clearedAnyStore = false;
   const indexedDbResult = await tryIndexedDb(async () => {

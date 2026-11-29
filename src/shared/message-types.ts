@@ -71,6 +71,8 @@ export interface CaptureDiagnostics {
   filteredUnconfirmedCount: number;
   rowKeySources: Partial<Record<RowKeySource, number>>;
   fallbackCommitState: FallbackCommitState;
+  selectorMissStreak: number;
+  structureWarning: string;
   segment?: SegmentDiagnostics;
   exportEstimates?: ExportEstimateDiagnostics;
   segmentRollover?: SegmentRolloverDiagnostics;

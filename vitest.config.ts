@@ -32,7 +32,16 @@ export default defineConfig({
         // e2e 스모크(scripts/extension-smoke.mjs, tests/e2e-smoke.mjs) 영역이며,
         // vitest 3 all:true 시절에는 미로드 파일이 1/1 로 집계되어 임계를 통과했지만
         // vitest 5 V8 집계에서는 0/N 으로 집계되므로 측정 모집단에서 제외한다.
-        "src/content/app/runtime/orchestrator/**",
+        // jsdom 단위 테스트로 실행할 수 없는 크롬 런타임 통합 배선만 제외한다.
+        // bindings(포트·메시지 배선), panel-host(패널 DOM 조립),
+        // lifecycle(bootstrap 조립 루트)은 e2e 스모크
+        // (scripts/extension-smoke.mjs, tests/e2e-smoke.mjs) 영역이며,
+        // vitest 5 V8 집계에서는 0/N 으로 집계되므로 측정 모집단에서 제외한다.
+        // 나머지 orchestrator 모듈은 단위 회귀 테스트(runtime-core-*)가 있어
+        // 게이트에 포함한다.
+        "src/content/app/runtime/orchestrator/runtime-core/bindings.ts",
+        "src/content/app/runtime/orchestrator/runtime-core/panel-host.ts",
+        "src/content/app/runtime/orchestrator/runtime-core/lifecycle.ts",
       ],
       reporter: ["text", "html"],
       // 비기능 감사 L3: 핵심 경로 회귀 하한 (전역 강제보다 경로별 임계)

@@ -123,6 +123,7 @@ export function buildStatusSnapshot(
     latestPersistabilityState: ctx.latestPersistabilityState,
     rowDiagnostics: ctx.latestRowDiagnostics,
     fallbackCommitState: ctx.latestFallbackCommitState,
+    selectorMissStreak: ctx.topFallbackMissStreak,
     includeExportEstimates,
     requiresReload,
     segmentRollover: buildSegmentRolloverDiagnostics({

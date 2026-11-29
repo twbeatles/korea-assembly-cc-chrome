@@ -30,6 +30,31 @@ export function formatCaptureDiagnosticsFramePath(framePath: number[]): string {
   return framePath.length ? framePath.join(" > ") : "top";
 }
 
+/**
+ * 자막 영역 연속 탐색 실패가 이 횟수를 넘으면 사이트 구조 변경을 의심한다.
+ * polling 간격(최소 200ms, backoff 시 최대 1000ms)을 고려하면
+ * 수십 초에 걸친 지속 실패에서만 경고가 뜨는 수준이다.
+ */
+export const SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD = 30;
+
+export function resolveStructureWarning(input: {
+  captureMode: CaptureMode;
+  observerActive: boolean;
+  selectorMissStreak: number;
+}): string {
+  if (input.captureMode === "idle") {
+    return "";
+  }
+  const degraded = input.captureMode === "fallback" || !input.observerActive;
+  if (
+    degraded &&
+    input.selectorMissStreak >= SELECTOR_MISS_STRUCTURE_WARNING_THRESHOLD
+  ) {
+    return "자막 영역을 찾지 못했습니다. 국회 사이트 구조가 바뀌었을 수 있습니다.";
+  }
+  return "";
+}
+
 export function buildCaptureDiagnostics(input: {
   captureMode: CaptureMode;
   observerActive: boolean;
@@ -44,6 +69,7 @@ export function buildCaptureDiagnostics(input: {
   filteredUnconfirmedCount?: number;
   rowKeySources?: Partial<Record<RowKeySource, number>>;
   fallbackCommitState?: FallbackCommitState;
+  selectorMissStreak?: number;
   segment?: CaptureDiagnostics["segment"];
   exportEstimates?: CaptureDiagnostics["exportEstimates"];
   segmentRollover?: CaptureDiagnostics["segmentRollover"];
@@ -79,6 +105,12 @@ export function buildCaptureDiagnostics(input: {
       ...(input.rowKeySources ?? {}),
     },
     fallbackCommitState: input.fallbackCommitState ?? "idle",
+    selectorMissStreak: input.selectorMissStreak ?? 0,
+    structureWarning: resolveStructureWarning({
+      captureMode: input.captureMode,
+      observerActive: input.observerActive,
+      selectorMissStreak: input.selectorMissStreak ?? 0,
+    }),
     ...(input.segment
       ? {
           segment: {

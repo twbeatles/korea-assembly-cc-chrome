@@ -27,7 +27,7 @@
 - 최우선 기능은 `국회 AI 자막 추출`, `세션 저장`, `TXT / SRT / VTT / JSON / MD / CSV 내보내기`, `history 검색/정리/편집` 입니다.
 - 현재 주 UI 는 `사이트 안 우측 패널`이며, popup 은 `페이지 패널 열기 / 저장된 기록 / 환경 설정 / 수집 진단` 중심의 보조 화면입니다.
 - 현재 UI 보강 범위에는 `우측 패널 실시간 표시`, `history 전체 기록 검색/기록 내부 검색/복사`, `최근 N줄 복사`, `history 즐겨찾기/세션 메모/태그/카테고리`, `entry 체크박스 기반 부분 복사/부분 export`, `중요 표시만 export`, `시간 범위 export`, `entry 텍스트/발언자/중요 표시/entry note/labels inline 편집`, `entry 병합/분할/삭제`, `preset CRUD`, `전체 JSON 백업/복원`, `autosave 설정/최근 저장 시각 진단`, `autoScroll 옵션 반영`, `자막 우선 대형 미리보기`, `실시간 내용 / 수집된 자막 2단 구성`, `패널/popup 수집 진단 진입`, `즉시 노출되는 내보내기 버튼`, `실험형 side panel`이 포함됩니다.
-- ?? ?? ?? ?? ??? `npm run verify` ? ?? (`check:depsync` ? `check:version` ? inject ??/?? ? ???? ?? ?? ? `check:parity` ? format ? lint ? typecheck ? `test:coverage` ? `typecheck:ts6` ? ???? audit ? build ? GitHub CI `verify` ?? ?? ??). `check:depsync` ? ?? `node_modules` ? `package-lock.json` ? ???? ?? ????? `npm ci` ? ????. ?? ??? ???? `npm run verify:e2e`, ?? ?? ???? ???? `npm run test:e2e:extension`? ??? ??. `npm install` ? `prepare` ? husky pre-commit ?(`lint-staged` ? prettier)? ????? ?? ? ???? ??? ?? ????.
+- 검증 게이트는 `npm run verify`가 수행한다 (`check:depsync` → `check:version` → inject 생성/검사 → parity → format → lint → typecheck → `test:coverage` → `typecheck:ts6` → audit → build, GitHub CI `verify`와 동일). `check:depsync`는 로컬 `node_modules`가 `package-lock.json`과 다르면 먼저 실패하고 `npm ci`를 안내한다. 확장 브라우저 검증이 필요하면 `npm run verify:e2e`, 단독 실행은 `npm run test:e2e:extension`을 사용한다. `npm install` 시 `prepare` 스크립트가 husky를 설치해 pre-commit 훅(`lint-staged` → prettier)이 스테이징된 파일을 자동 정렬하므로 CI `format` 단계 실패를 커밋 전에 막을 수 있다.
 
 ```bash
 npm run verify
@@ -292,6 +292,8 @@ src/
 - export 는 `offscreen Blob URL` 우선이며, 실패 시에도 `data:` URL fallback 은 bounded payload 에서만 허용합니다.
 - offscreen Blob chunk split 은 surrogate pair 를 깨지 않는 code point 안전 방식이어야 합니다.
 - frame forwarding 은 탭 단위 storage-backed nonce 검증을 통과한 메시지만 top frame 에서 수용해야 하며, content script는 주기 재동기화와 mismatch 즉시 resync를 유지해야 합니다.
+- 세션 쓰기 잠금 순서는 `lineage:<id>` → 세션 id(`assembly-session-write:<id>`) → 폴백 공용(`assembly-fallback-library-write`) 이며, 삭제 경로도 같은 순서를 사용합니다. `deleteSessionLineage` 는 lineage 잠금 안에서 목록 확정→삭제→잔여 재조회(최대 3회, 잔여 시 오류)를 수행합니다.
+- `deleteSessionLineage`·`deleteAllSessions` 는 live capture(소유권 heartbeat 또는 persisted `running`)가 있으면 거부합니다. tombstone(`markSessionDeleted`)은 종료 큐 replay 경로만 확인하므로, 백업 복원처럼 일반 save/import가 삭제 기록을 되살리는 경우는 의도된 동작입니다.
 - 코드 수정 후 가능하면 `lint`, `typecheck`, `test`, `build` 를 모두 확인합니다.
 
 ## 9. 관련 문서

@@ -44,6 +44,7 @@ interface BuildContentStatusSnapshotOptions {
     | "rowKeySources"
   >;
   fallbackCommitState?: FallbackCommitState;
+  selectorMissStreak?: number;
   includeExportEstimates?: boolean;
   requiresReload?: boolean;
   segmentRollover?: CaptureDiagnostics["segmentRollover"];
@@ -96,6 +97,7 @@ export function buildContentStatusSnapshot(
     latestPersistabilityState,
     rowDiagnostics,
     fallbackCommitState,
+    selectorMissStreak,
     includeExportEstimates = false,
     requiresReload = false,
     segmentRollover,
@@ -150,6 +152,7 @@ export function buildContentStatusSnapshot(
       filteredUnconfirmedCount: rowDiagnostics?.filteredUnconfirmedCount,
       rowKeySources: rowDiagnostics?.rowKeySources,
       fallbackCommitState,
+      selectorMissStreak,
       segment: buildSegmentDiagnostics(sessionState, settings),
       exportEstimates: includeExportEstimates ? exportEstimates : undefined,
       segmentRollover,
