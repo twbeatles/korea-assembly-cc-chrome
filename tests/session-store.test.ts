@@ -5,7 +5,11 @@ import {
   resetExtensionContextInvalidationForTests,
 } from "../src/shared/extension-context";
 import { SESSION_DB_NAME } from "../src/shared/constants";
-import { queueExitPersistRecord } from "../src/storage/persist-recovery";
+import {
+  listQueuedExitPersistRecords,
+  queueExitPersistRecord,
+  readPersistReplayDiagnostics,
+} from "../src/storage/persist-recovery";
 import {
   buildSessionLibraryBackupExport,
   closeRunningSessionsOnStartup,
@@ -1945,6 +1949,36 @@ describe("session store", () => {
         configurable: true,
         value: originalIndexedDb,
       });
+    }
+  });
+
+  it("dead-letters a queued record after repeated replay failures", async () => {
+    await queueExitPersistRecord(buildSession("session_dead", "stopped"));
+
+    markExtensionContextInvalidated(new Error("Extension context invalidated"));
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const summary = await replayQueuedExitPersistRecords();
+        expect(summary.failedCount).toBe(1);
+        expect(summary.replayedCount).toBe(0);
+      }
+
+      const diagnostics = await readPersistReplayDiagnostics();
+      expect(diagnostics.lastReplayDeadLetterSessionIds).toContain(
+        "session_dead",
+      );
+
+      // 4회차부터는 재시도하지 않고 건너뛴다. 항목은 수동 복구를 위해 유지된다.
+      const skipped = await replayQueuedExitPersistRecords();
+      expect(skipped.failedCount).toBe(0);
+      expect(skipped.skippedCount).toBe(1);
+      expect(
+        (await listQueuedExitPersistRecords()).map(
+          (record) => record.sessionId,
+        ),
+      ).toContain("session_dead");
+    } finally {
+      resetExtensionContextInvalidationForTests();
     }
   });
 

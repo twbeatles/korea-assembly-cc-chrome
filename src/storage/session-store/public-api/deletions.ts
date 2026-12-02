@@ -301,6 +301,26 @@ export async function deleteAllSessions(): Promise<void> {
     throw new Error(LIVE_CAPTURE_DELETE_ALL_ERROR);
   }
 
+  // 삭제 범위를 시작 시점의 id 집합으로 고정한다. 삭제 중 새로 생긴 기록은
+  // 건드리지 않고, 완료 후 잔여 running은 별도로 보고한다.
+  const targetIds = new Set<string>();
+  const indexedDbIdsResult = await tryIndexedDb(async () =>
+    listIndexedDbSessionIds(),
+  );
+  if (indexedDbIdsResult.ok && indexedDbIdsResult.value) {
+    indexedDbIdsResult.value.forEach((id) => targetIds.add(id));
+  } else if (indexedDbIdsResult.error) {
+    logStoreError(
+      "Failed to list IndexedDB sessions for delete-all",
+      indexedDbIdsResult.error,
+    );
+  }
+  try {
+    (await listFallbackSessionIds()).forEach((id) => targetIds.add(id));
+  } catch (error) {
+    logStoreError("Failed to list fallback sessions for delete-all", error);
+  }
+
   const errors: string[] = [];
   let clearedAnyStore = false;
   const indexedDbResult = await tryIndexedDb(async () => {
@@ -344,9 +364,50 @@ export async function deleteAllSessions(): Promise<void> {
     // best-effort
   }
 
+  // 고정된 범위에 tombstone을 남겨 삭제 이후 autosave 부활을 막는다.
+  for (const id of targetIds) {
+    await clearQueuedExitPersistRecord(id);
+    await markSessionDeleted(id);
+  }
+
   if (clearedAnyStore) {
     await bumpSessionLibraryRevision();
   }
+
+  // 사후 검증: 범위 내 잔여와 삭제 중 시작된 수집을 보고한다.
+  try {
+    const [remainingIndexedDb, remainingFallback] = await Promise.all([
+      tryIndexedDb(async () => listAllIndexedDbSessions()),
+      listFallbackRecords({ limit: Number.MAX_SAFE_INTEGER }),
+    ]);
+    const remaining = [
+      ...(remainingIndexedDb.ok && remainingIndexedDb.value
+        ? remainingIndexedDb.value
+        : []),
+      ...remainingFallback,
+    ];
+    const survivors = remaining.filter((record) => targetIds.has(record.id));
+    if (survivors.length > 0) {
+      errors.push(
+        `전체 삭제 후 ${survivors.length}건이 남았습니다. 다시 시도하세요.`,
+      );
+    }
+    const liveNewcomers = remaining.filter(
+      (record) => !targetIds.has(record.id) && record.status === "running",
+    );
+    if (liveNewcomers.length > 0) {
+      throw new Error(LIVE_CAPTURE_DELETE_ALL_ERROR);
+    }
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === LIVE_CAPTURE_DELETE_ALL_ERROR
+    ) {
+      throw error;
+    }
+    logStoreError("Failed to verify delete-all results", error);
+  }
+
   if (errors.length > 0) {
     const partialSuccessLabel = clearedAnyStore
       ? " 다른 저장소 정리는 완료했습니다."

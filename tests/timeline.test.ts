@@ -38,4 +38,21 @@ describe("timeline export filename", () => {
       ),
     ).toBe("정무위원회archivebadname.json");
   });
+
+  it("strips trailing dots and control characters for Windows downloads", () => {
+    expect(
+      buildExportFilename(
+        { ...buildSession(), committeeName: "제1소위.\n" },
+        "txt",
+        "{committee}_{date}",
+      ),
+    ).toBe("제1소위_20260310.txt");
+    expect(
+      buildExportFilename(
+        { ...buildSession(), committeeName: "질의\t응답 " },
+        "txt",
+        "{committee}_{date}",
+      ),
+    ).toBe("질의응답_20260310.txt");
+  });
 });

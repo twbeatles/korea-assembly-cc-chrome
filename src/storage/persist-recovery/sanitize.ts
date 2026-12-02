@@ -43,6 +43,29 @@ export function collectExitPersistSessionIdsFromSnapshot(
   ];
 }
 
+function sanitizeFailedAttempts(value: unknown): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    Number.isFinite(value)
+    ? value
+    : 0;
+}
+
+export function sanitizeSessionIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return [
+    ...new Set(
+      value.filter(
+        (item): item is string =>
+          typeof item === "string" && item.trim().length > 0,
+      ),
+    ),
+  ].slice(0, 100);
+}
+
 export function cloneQueuedRecord(
   record: QueuedExitPersistRecord,
 ): QueuedExitPersistRecord {
@@ -50,6 +73,7 @@ export function cloneQueuedRecord(
     sessionId: record.sessionId,
     queuedAt: record.queuedAt,
     record: cloneSessionRecord(record.record),
+    failedAttempts: sanitizeFailedAttempts(record.failedAttempts),
   };
 }
 
@@ -141,6 +165,9 @@ export function sanitizeQueuedRecord(
     sessionId: value.sessionId,
     queuedAt: value.queuedAt,
     record: cloneSessionRecord(value.record),
+    failedAttempts: sanitizeFailedAttempts(
+      (value as Partial<QueuedExitPersistRecord>).failedAttempts,
+    ),
   };
 }
 
@@ -152,6 +179,7 @@ export function createEmptyPersistReplayDiagnostics(): PersistReplayDiagnostics 
     lastReplaySkippedCount: 0,
     lastReplayFailedCount: 0,
     lastReplayError: null,
+    lastReplayDeadLetterSessionIds: [],
     lastCleanupAt: null,
     lastCleanupDetectedCount: 0,
     lastCleanupClosedCount: 0,
@@ -198,6 +226,9 @@ export function sanitizePersistReplayDiagnostics(
       typeof candidate.lastReplayError === "string" && candidate.lastReplayError
         ? candidate.lastReplayError
         : null,
+    lastReplayDeadLetterSessionIds: sanitizeSessionIdList(
+      candidate.lastReplayDeadLetterSessionIds,
+    ),
     lastCleanupAt: isValidDateString(candidate.lastCleanupAt)
       ? candidate.lastCleanupAt
       : null,

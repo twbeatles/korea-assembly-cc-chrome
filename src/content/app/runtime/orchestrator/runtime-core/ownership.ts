@@ -56,5 +56,6 @@ export async function releaseCaptureOwnershipForStop(
   await releaseCaptureOwnership({
     storage: getChromeLocalOwnershipStorage(),
     ownerId: ctx.captureOwnerId,
+    sessionId: ctx.state.sessionId,
   });
 }

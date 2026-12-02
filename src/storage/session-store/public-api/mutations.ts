@@ -39,6 +39,7 @@ import {
   listQueuedExitPersistRecords,
   resetPersistRecoveryStateForTests,
 } from "../../persist-recovery";
+import { isSessionDeleted } from "../../persist-recovery";
 import {
   createExtensionContextInvalidatedError,
   hasExtensionContextInvalidated,
@@ -191,6 +192,9 @@ export async function saveSession(
   );
 }
 
+export const DELETED_SESSION_WRITE_ERROR =
+  "삭제된 기록에는 수집 내용을 다시 저장할 수 없습니다.";
+
 export async function updateRunningSession(
   session: SessionRecord,
 ): Promise<SessionRecord> {
@@ -201,7 +205,14 @@ export async function updateRunningSession(
   const sessionId = typeof session.id === "string" ? session.id : "";
   return writeMutatedSessionRecord(
     sessionId,
-    (latest) => {
+    // 삭제된 세션에 대한 autosave 부활을 막는다. 양쪽 백엔드에 기록이 없고
+    // tombstone만 남은 경우가 삭제 조건이다. 삭제 후 명시적 복원 경로
+    // (saveSession/import/replay)로 기록이 존재하면 통과시키므로,
+    // 복원 후 이어지는 수집은 막지 않는다.
+    async (latest) => {
+      if (!latest && sessionId && (await isSessionDeleted(sessionId))) {
+        throwSessionStoreMutationError(DELETED_SESSION_WRITE_ERROR);
+      }
       const normalized = normalizeSessionRecord(
         {
           ...session,

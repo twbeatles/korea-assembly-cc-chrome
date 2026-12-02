@@ -10,12 +10,16 @@ export {
 export { markSessionDeleted, isSessionDeleted } from "./tombstones";
 export { createEmptyPersistReplayDiagnostics } from "./sanitize";
 export {
+  QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES,
   queueExitPersistRecord,
   listQueuedExitPersistRecords,
   clearQueuedExitPersistRecord,
   clearQueuedExitPersistRecordsUpTo,
+  recordQueuedReplayFailure,
 } from "./queue";
 export {
+  addReplayDeadLetterSession,
+  readPersistReplayDeadLetterSessionIds,
   recordPageExitPersistAttempt,
   readPersistReplayDiagnostics,
   writePersistReplayDiagnostics,

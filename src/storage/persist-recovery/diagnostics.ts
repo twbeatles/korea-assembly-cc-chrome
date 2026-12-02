@@ -8,6 +8,7 @@ import { memoryDiagnostics, setMemoryDiagnostics } from "./state";
 import {
   resolvePersistReplayLastError,
   sanitizePersistReplayDiagnostics,
+  sanitizeSessionIdList,
 } from "./sanitize";
 
 /** persist/replay 진단 스냅샷 읽기·쓰기 (단일 책임: 복구 상태 관측). */
@@ -53,6 +54,30 @@ export async function readPersistReplayDiagnostics(): Promise<PersistReplayDiagn
   );
   setMemoryDiagnostics(diagnostics);
   return { ...diagnostics };
+}
+
+/** 재시도 중단(dead-letter)된 종료 큐 세션 id 목록. */
+export async function readPersistReplayDeadLetterSessionIds(): Promise<
+  string[]
+> {
+  const diagnostics = await readPersistReplayDiagnostics();
+  return [...diagnostics.lastReplayDeadLetterSessionIds];
+}
+
+/** replay 연속 실패 항목을 dead-letter 목록에 고정한다 (항목 자체는 보존). */
+export async function addReplayDeadLetterSession(
+  sessionId: string,
+): Promise<void> {
+  if (!sessionId) {
+    return;
+  }
+  await updatePersistReplayDiagnostics((current) => ({
+    ...current,
+    lastReplayDeadLetterSessionIds: sanitizeSessionIdList([
+      ...current.lastReplayDeadLetterSessionIds,
+      sessionId,
+    ]),
+  }));
 }
 
 export async function writePersistReplayDiagnostics(

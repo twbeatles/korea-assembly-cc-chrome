@@ -70,7 +70,11 @@ export function resolveRuntimeCaptureNotice(input: {
   persistabilityHint: string;
   unconfirmedFallbackBlockStreak?: number;
 }): string {
+  // observer 가 꺼진 폴링/대기 수집 중에는 일시적인 저장 불가 힌트(filtered 등)와
+  // 수집 상태 문구가 틱마다 번갈아 노출되어 패널이 깜빡여 보이므로, 안정적인 수집
+  // 문구를 우선한다. 일시 힌트는 진단 스냅샷(diagnostics)에 그대로 남는다.
   if (
+    input.observerActive &&
     input.captureMode !== "fallback" &&
     input.persistabilityState !== "idle" &&
     input.persistabilityState !== "persistable"

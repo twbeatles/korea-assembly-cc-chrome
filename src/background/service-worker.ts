@@ -15,9 +15,11 @@ import {
   rotatePersistedFrameForwardNonce,
 } from "./frame-forward-nonce-store";
 import {
+  BLOB_REQUEST_TIMEOUT_MS,
   downloadExportWithFallback,
   handleBackgroundCommand,
   isBackgroundCommandMessage,
+  withTimeout,
 } from "./service-worker-commands";
 import { splitContentForBlobParts } from "./export-content";
 import type {
@@ -318,8 +320,12 @@ async function ensureOffscreenDocument(): Promise<void> {
 async function sendOffscreenMessage(
   message: OffscreenDocumentMessage,
 ): Promise<OffscreenDocumentResponse> {
-  return callbackPromise((callback) =>
-    chrome.runtime.sendMessage(message, callback),
+  return withTimeout(
+    callbackPromise((callback) =>
+      chrome.runtime.sendMessage(message, callback),
+    ),
+    BLOB_REQUEST_TIMEOUT_MS,
+    "Offscreen document",
   );
 }
 

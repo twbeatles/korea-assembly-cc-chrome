@@ -146,4 +146,37 @@ describe("session delete guards", () => {
 
     await expect(listSessions({ limit: 10 })).resolves.toEqual([]);
   });
+
+  it("refuses running autosave resurrection after the session was deleted", async () => {
+    const record = buildSession("resurrect_1", "running");
+    await updateRunningSession(record);
+    await deleteSessionLineage("lineage_guards");
+
+    await expect(updateRunningSession(record)).rejects.toThrow("삭제된");
+    expect(await loadSession("resurrect_1")).toBeUndefined();
+  });
+
+  it("still restores a deleted session through explicit save paths", async () => {
+    const record = buildSession("restore_1", "running");
+    await updateRunningSession(record);
+    await deleteSessionLineage("lineage_guards");
+
+    // 백업 복원·종료 replay에 쓰이는 saveSession은 부활이 의도된 동작이다.
+    await saveSession({ ...record, status: "stopped" });
+
+    expect(await loadSession("restore_1")).toBeDefined();
+  });
+
+  it("tombstones delete-all targets so later autosaves cannot resurrect them", async () => {
+    const record = buildSession("wiped_1", "saved", "lineage_wiped", 1);
+    await saveSession(record);
+    seedLiveOwnership("old_session", 120_000);
+
+    await deleteAllSessions();
+
+    await expect(
+      updateRunningSession({ ...record, status: "running" }),
+    ).rejects.toThrow("삭제된");
+    expect(await loadSession("wiped_1")).toBeUndefined();
+  });
 });

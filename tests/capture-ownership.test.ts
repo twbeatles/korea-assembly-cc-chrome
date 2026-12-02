@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   CAPTURE_OWNERSHIP_STORAGE_KEY,
   claimCaptureOwnership,
+  heartbeatCaptureOwnership,
   isForeignActiveOwnership,
   isLiveCaptureOwnershipForSession,
+  readCaptureOwnership,
   releaseCaptureOwnership,
+  resolveLiveCaptureSessionIds,
   type CaptureOwnershipStorage,
 } from "../src/content/runtime/capture-ownership";
 
@@ -124,6 +127,144 @@ describe("capture ownership", () => {
 
     await releaseCaptureOwnership({ storage, ownerId: "tab-a" });
     expect(storage.data[CAPTURE_OWNERSHIP_STORAGE_KEY]).toBeUndefined();
+  });
+
+  it("keeps earlier sessions live after another tab claims a different session", async () => {
+    const storage = createMemoryStorage();
+    const now = 1_000_000;
+
+    await claimCaptureOwnership({
+      storage,
+      ownerId: "tab-a",
+      sessionId: "session_x",
+      now,
+    });
+    const second = await claimCaptureOwnership({
+      storage,
+      ownerId: "tab-b",
+      sessionId: "session_y",
+      now: now + 1_000,
+    });
+
+    expect(second.foreignActive).toBe(true);
+    const snapshot = await readCaptureOwnership(storage);
+    expect(
+      isLiveCaptureOwnershipForSession(snapshot, "session_x", now + 2_000),
+    ).toBe(true);
+    expect(
+      isLiveCaptureOwnershipForSession(snapshot, "session_y", now + 2_000),
+    ).toBe(true);
+  });
+
+  it("refreshes only its own session entry on heartbeat", async () => {
+    const storage = createMemoryStorage();
+    const now = 1_000_000;
+
+    await claimCaptureOwnership({
+      storage,
+      ownerId: "tab-a",
+      sessionId: "session_x",
+      now,
+    });
+    await claimCaptureOwnership({
+      storage,
+      ownerId: "tab-b",
+      sessionId: "session_y",
+      now: now + 1_000,
+    });
+    await heartbeatCaptureOwnership({
+      storage,
+      ownerId: "tab-a",
+      sessionId: "session_x",
+      now: now + 10_000,
+    });
+
+    const snapshot = await readCaptureOwnership(storage);
+    expect(
+      isLiveCaptureOwnershipForSession(snapshot, "session_x", now + 11_000),
+    ).toBe(true);
+    expect(
+      isLiveCaptureOwnershipForSession(snapshot, "session_y", now + 11_000),
+    ).toBe(true);
+    // 전역 소유자는 마지막 claim자 그대로 유지한다.
+    expect(snapshot?.ownerId).toBe("tab-b");
+  });
+
+  it("ignores stale per-session entries", async () => {
+    const storage = createMemoryStorage({
+      [CAPTURE_OWNERSHIP_STORAGE_KEY]: {
+        ownerId: "tab-a",
+        updatedAt: 1_000_000,
+        sessionId: "session_x",
+        sessions: { session_x: 1_000_000 - 60_000, session_y: 1_000_000 },
+      },
+    });
+
+    const snapshot = await readCaptureOwnership(storage);
+    expect(
+      isLiveCaptureOwnershipForSession(snapshot, "session_x", 1_000_000),
+    ).toBe(false);
+    expect(
+      isLiveCaptureOwnershipForSession(snapshot, "session_y", 1_000_000),
+    ).toBe(true);
+  });
+
+  it("releases only its own session entry", async () => {
+    const storage = createMemoryStorage();
+    const now = 1_000_000;
+
+    await claimCaptureOwnership({
+      storage,
+      ownerId: "tab-a",
+      sessionId: "session_x",
+      now,
+    });
+    await claimCaptureOwnership({
+      storage,
+      ownerId: "tab-b",
+      sessionId: "session_y",
+      now: now + 1_000,
+    });
+
+    await releaseCaptureOwnership({
+      storage,
+      ownerId: "tab-a",
+      sessionId: "session_x",
+    });
+    const afterFirst = await readCaptureOwnership(storage);
+    expect(
+      isLiveCaptureOwnershipForSession(afterFirst, "session_x", now + 2_000),
+    ).toBe(false);
+    expect(
+      isLiveCaptureOwnershipForSession(afterFirst, "session_y", now + 2_000),
+    ).toBe(true);
+
+    await releaseCaptureOwnership({
+      storage,
+      ownerId: "tab-b",
+      sessionId: "session_y",
+    });
+    expect(storage.data[CAPTURE_OWNERSHIP_STORAGE_KEY]).toBeUndefined();
+  });
+
+  it("resolves every live session from a multi-tab snapshot", () => {
+    const now = 1_000_000;
+    expect(
+      resolveLiveCaptureSessionIds(
+        {
+          ownerId: "tab-b",
+          updatedAt: now,
+          sessionId: "session_y",
+          sessions: {
+            session_x: now - 5_000,
+            session_y: now - 1_000,
+            session_old: now - 120_000,
+          },
+        },
+        now,
+      ).sort(),
+    ).toEqual(["session_x", "session_y"]);
+    expect(resolveLiveCaptureSessionIds(null, now)).toEqual([]);
   });
 
   it("tolerates missing storage", async () => {

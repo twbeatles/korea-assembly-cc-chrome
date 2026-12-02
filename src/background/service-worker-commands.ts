@@ -15,6 +15,30 @@ export interface DownloadExportDependencies {
   dataUrlFallbackMaxBytes?: number;
   createDataUrlFallbackDisabledError?: (byteLength: number) => Error;
   onBlobFallbackError?: (error: unknown) => void;
+  /** Blob URL 요청 타임아웃(ms). 미지정 시 기본값을 사용한다. */
+  requestBlobUrlTimeoutMs?: number;
+}
+
+/** offscreen 문서가 응답하지 않을 때 내보내기가 영원히 멈추지 않도록 한다. */
+export const BLOB_REQUEST_TIMEOUT_MS = 15_000;
+
+export function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  });
 }
 
 /** content script → SW 의 DOWNLOAD_REQUEST 본문 상한 (data URL fallback 과 동일 계열). */
@@ -98,7 +122,11 @@ export async function downloadExportWithFallback(
 
   let blobUrl = "";
   try {
-    blobUrl = await dependencies.requestBlobUrl(content, mimeType);
+    blobUrl = await withTimeout(
+      dependencies.requestBlobUrl(content, mimeType),
+      dependencies.requestBlobUrlTimeoutMs ?? BLOB_REQUEST_TIMEOUT_MS,
+      "Blob URL request",
+    );
   } catch (error) {
     dependencies.onBlobFallbackError?.(error);
     if (!canUseDataUrlFallback()) {

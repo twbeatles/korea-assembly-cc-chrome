@@ -14,6 +14,7 @@ import {
 } from "../src/content/inpage-panel/panel-host-command";
 import type { StatusSnapshot } from "../src/shared/message-types";
 import { PIPELINE_DEFAULTS } from "../src/shared/constants";
+import { POLLING_CAPTURE_NOTICE } from "../src/content/capture-notice";
 
 function createSnapshot(): StatusSnapshot {
   const now = "2026-03-10T09:00:00.000";
@@ -341,6 +342,24 @@ describe("in-page panel", () => {
     controller.destroy();
   });
 
+  it("keeps the notice on a single truncated line so text swaps do not shift the layout", () => {
+    const controller = createInPagePanel(createActions());
+
+    controller.update(buildPanelState({}));
+
+    const shadowRoot = document.getElementById(
+      IN_PAGE_PANEL_HOST_ID,
+    )?.shadowRoot;
+    const styleText = shadowRoot?.querySelector("style")?.textContent ?? "";
+
+    // 문구가 바뀌어도 높이가 흔들리지 않도록 한 줄 말줄임으로 고정한다.
+    expect(styleText).toMatch(/\.notice\s*\{[^}]*?white-space:\s*nowrap;/);
+    expect(styleText).toMatch(/\.notice\s*\{[^}]*?text-overflow:\s*ellipsis;/);
+    expect(styleText).toMatch(/\.notice\s*\{[^}]*?overflow:\s*hidden;/);
+
+    controller.destroy();
+  });
+
   it("shows a live capture label while fallback collection is still producing subtitles", () => {
     const controller = createInPagePanel(createActions());
 
@@ -356,8 +375,7 @@ describe("in-page panel", () => {
           },
         },
         options: {
-          notice:
-            "실시간 자막을 수집 중입니다. 감지 경로를 자동으로 조정하고 있습니다.",
+          notice: POLLING_CAPTURE_NOTICE,
           livePreviewText: "계속 수집되는 자막",
           liveRows: [],
         },
@@ -370,17 +388,13 @@ describe("in-page panel", () => {
     const notice = shadowRoot?.querySelector(
       ".notice",
     ) as HTMLDivElement | null;
-    expect(shadowRoot?.textContent).toContain("실시간 자막");
-    expect(shadowRoot?.textContent).toContain(
-      "실시간 자막을 수집 중입니다. 감지 경로를 자동으로 조정하고 있습니다.",
-    );
+    expect(shadowRoot?.textContent).toContain("자막 수집 중");
+    expect(shadowRoot?.textContent).toContain(POLLING_CAPTURE_NOTICE);
     expect(notice?.hidden).toBe(false);
-    expect(notice?.dataset.message).toBe(
-      "실시간 자막을 수집 중입니다. 감지 경로를 자동으로 조정하고 있습니다.",
-    );
-    expect(notice?.textContent).toBe(
-      "실시간 자막을 수집 중입니다. 감지 경로를 자동으로 조정하고 있습니다.",
-    );
+    expect(notice?.dataset.message).toBe(POLLING_CAPTURE_NOTICE);
+    expect(notice?.textContent).toBe(POLLING_CAPTURE_NOTICE);
+    // 한 줄 말줄임으로 패널 높이가 흔들리지 않고 전문은 툴팁으로 확인한다.
+    expect(notice?.title).toBe(POLLING_CAPTURE_NOTICE);
 
     controller.destroy();
   });

@@ -41,6 +41,27 @@ export function sanitizeFilenamePattern(
   return validateFilenamePattern(trimmed) ? fallback : trimmed;
 }
 
+/**
+ * Windows 다운로드가 거부·변형하는 이름(末尾 마침표·공백, 제어문자)까지 제거한다.
+ * `..` 자체는 경로 구분자가 아니므로 별도 처리하지 않는다.
+ */
+const FILENAME_TRAILING_DOTS_SPACES_REGEX = /[. ]+$/;
+
+function stripControlCharacters(value: string): string {
+  let result = "";
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if ((code >= 0x00 && code <= 0x1f) || code === 0x7f) {
+      continue;
+    }
+    result += character;
+  }
+  return result;
+}
+
 export function sanitizeFilenameBasename(value: string): string {
-  return value.replace(FILENAME_PATTERN_INVALID_CHAR_GLOBAL_REGEX, "").trim();
+  return stripControlCharacters(value)
+    .replace(FILENAME_PATTERN_INVALID_CHAR_GLOBAL_REGEX, "")
+    .replace(FILENAME_TRAILING_DOTS_SPACES_REGEX, "")
+    .trim();
 }

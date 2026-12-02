@@ -885,6 +885,27 @@ export default function App() {
                   건
                 </strong>
               </div>
+              {persistReplayDiagnostics.lastReplayDeadLetterSessionIds.length >
+                0 && (
+                <div className="meta-row">
+                  <span>재시도 중단된 복구</span>
+                  <strong>
+                    {
+                      persistReplayDiagnostics.lastReplayDeadLetterSessionIds
+                        .length
+                    }
+                    건 (
+                    {persistReplayDiagnostics.lastReplayDeadLetterSessionIds
+                      .slice(0, 3)
+                      .join(", ")}
+                    {persistReplayDiagnostics.lastReplayDeadLetterSessionIds
+                      .length > 3
+                      ? " 외"
+                      : ""}
+                    )
+                  </strong>
+                </div>
+              )}
               <div className="meta-row">
                 <span>마지막 종료 전 저장</span>
                 <strong>

@@ -10,6 +10,7 @@ import {
   isBackgroundCommandMessage,
   isMessageFromOwnExtension,
   isValidPersistSessionRecordPayload,
+  withTimeout,
   type BackgroundCommandDependencies,
 } from "../src/background/service-worker-commands";
 import type { BackgroundCommandMessage } from "../src/shared/message-types";
@@ -486,6 +487,42 @@ describe("service worker command helpers", () => {
     expect(downloadByUrl).toHaveBeenCalledTimes(1);
     expect(downloadByUrl).toHaveBeenCalledWith("blob:test", "session.json");
     expect(toDataUrl).not.toHaveBeenCalled();
+  });
+
+  it("rejects a promise that never settles after the timeout", async () => {
+    await expect(
+      withTimeout(new Promise(() => undefined), 20, "hang check"),
+    ).rejects.toThrow("hang check");
+    await expect(withTimeout(Promise.resolve("ok"), 500, "fast")).resolves.toBe(
+      "ok",
+    );
+  });
+
+  it("falls back to a data URL when the blob request hangs", async () => {
+    const downloadByUrl = vi.fn(async () => 37);
+    const onBlobFallbackError = vi.fn();
+
+    const downloadId = await downloadExportWithFallback(
+      "session.json",
+      "{}",
+      "application/json",
+      {
+        requestBlobUrl: () => new Promise<string>(() => undefined),
+        downloadByUrl,
+        persistBlobDownload: vi.fn(async () => undefined),
+        revokeBlobUrl: vi.fn(async () => undefined),
+        toDataUrl: vi.fn(() => "data:application/json;base64,e30="),
+        onBlobFallbackError,
+        requestBlobUrlTimeoutMs: 20,
+      },
+    );
+
+    expect(downloadId).toBe(37);
+    expect(onBlobFallbackError).toHaveBeenCalled();
+    expect(downloadByUrl).toHaveBeenLastCalledWith(
+      "data:application/json;base64,e30=",
+      "session.json",
+    );
   });
 
   it("does not fall back to a data URL when the payload is too large", async () => {

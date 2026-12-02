@@ -79,6 +79,7 @@ describe("startup persistence maintenance", () => {
         lastPageExitPersistSessionId: null,
         lastPageExitPersistEntryCount: 0,
         lastPageExitPersistError: null,
+        lastReplayDeadLetterSessionIds: [],
         lastError: "Queue write failed",
       }),
       replay: async () => {

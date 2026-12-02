@@ -19,13 +19,12 @@ import {
   resolvePollingIntervalMs,
 } from "../../../../runtime/visibility-polling";
 
-import { buildPersistabilityDiagnostics } from "../../../../persistability";
 import { isTopFrame } from "../../constants";
 
 import { isCapturePage } from "../helpers";
 import type { RuntimeCoreContext } from "./context";
 import { clearLocalPolling, clearTopFallbackTimer } from "./timers";
-import { reportRuntimeError, setPanelNotice } from "./notices";
+import { reportRuntimeError } from "./notices";
 import {
   setPersistabilityState,
   syncUserInterfaces,
@@ -92,9 +91,11 @@ export function startLocalPolling(ctx: RuntimeCoreContext): void {
         );
       if (!probe.found || !probe.text) {
         if (probe.blockedByUnconfirmedFilter) {
+          // noise filter 차단 틱마다 패널 문구를 filtered 힌트로 덮어쓰면 수집
+          // 문구와 수초 단위로 번갈아 깜빡이므로, 상태·진단만 갱신하고 기존 수집
+          // 문구를 유지한다. 차단 정보는 스냅샷 diagnostics에 그대로 남는다.
           updateRowDiagnostics(ctx, [], probe.filteredUnconfirmedCount ?? 0);
           setPersistabilityState(ctx, "filtered");
-          setPanelNotice(ctx, buildPersistabilityDiagnostics("filtered").hint);
           syncUserInterfaces(ctx);
         }
         if (ctx.localHadProbeText) {
@@ -215,9 +216,9 @@ export function runTopFrameFallbackTick(ctx: RuntimeCoreContext): void {
       );
     if (!probe.found || !probe.text) {
       if (probe.blockedByUnconfirmedFilter) {
+        // 위 로컬 폴링과 같은 이유: 문구 교체 없이 상태·진단만 갱신한다.
         updateRowDiagnostics(ctx, [], probe.filteredUnconfirmedCount ?? 0);
         setPersistabilityState(ctx, "filtered");
-        setPanelNotice(ctx, buildPersistabilityDiagnostics("filtered").hint);
         syncUserInterfaces(ctx);
       }
       ctx.topFallbackMissStreak += 1;

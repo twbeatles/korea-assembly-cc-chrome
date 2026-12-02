@@ -4,7 +4,7 @@
 
 ## 현재 운영 기준 (2026-11-05)
 
-- 현재 배포 준비 버전은 **1.0.17**이다. package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보는 `RELEASE_1.0.17.md`, 변경 이력은 `DEPLOYMENT.md` §11을 참고한다.
+- 현재 배포 준비 버전은 **1.0.18**이다. package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보는 `RELEASE_1.0.18.md`, 변경 이력은 `DEPLOYMENT.md` §11을 참고한다.
 
 - 사용자 명시 요청 없이 Spec Kit/speckit 또는 claude-mem 스킬을 사용하지 않는다. 요청이 없으면 일반 구현·테스트를 바로 진행한다. 아래 Spec Kit 가이드는 명시적으로 요청한 경우에만 적용한다.
 - 현재 툴체인·CI·커버리지 기준은 **Node 26 / Vitest 5**다.
@@ -294,6 +294,26 @@ src/
 - frame forwarding 은 탭 단위 storage-backed nonce 검증을 통과한 메시지만 top frame 에서 수용해야 하며, content script는 주기 재동기화와 mismatch 즉시 resync를 유지해야 합니다.
 - 세션 쓰기 잠금 순서는 `lineage:<id>` → 세션 id(`assembly-session-write:<id>`) → 폴백 공용(`assembly-fallback-library-write`) 이며, 삭제 경로도 같은 순서를 사용합니다. `deleteSessionLineage` 는 lineage 잠금 안에서 목록 확정→삭제→잔여 재조회(최대 3회, 잔여 시 오류)를 수행합니다.
 - `deleteSessionLineage`·`deleteAllSessions` 는 live capture(소유권 heartbeat 또는 persisted `running`)가 있으면 거부합니다. tombstone(`markSessionDeleted`)은 종료 큐 replay 경로만 확인하므로, 백업 복원처럼 일반 save/import가 삭제 기록을 되살리는 경우는 의도된 동작입니다.
+- 캡처 소유권 스냅샷은 단일 `sessionId` 외에 세션별 heartbeat 맵(`sessions`)을 함께 유지합니다. 다중 탭 수집 시 먼저 시작한 탭의 삭제 가드가 무력화되지 않으며, history 삭제 가드·표시는 `resolveLiveCaptureSessionIds` 집합 기준으로 판정합니다.
+- `updateRunningSession`(수집 중 autosave)은 양쪽 백엔드에 기록이 없고 tombstone만 남은 세션을 거부합니다(`DELETED_SESSION_WRITE_ERROR`). 삭제된 기록의 명시적 복원(`saveSession`/import/replay)은 허용하므로 복원 후 이어지는 수집은 막지 않습니다.
+- `deleteAllSessions` 는 시작 시점 id 집합으로 범위를 고정하고, 범위 전체에 tombstone+큐 정리를 수행한 뒤 잔여·신규 running을 사후 검증합니다.
+- 종료 큐 replay는 연속 3회 실패한 항목을 dead-letter로 고정하고 재시도를 중단합니다(항목 보존, `lastReplayDeadLetterSessionIds` 진단 노출). 새 종료 스냅샷이 들어오면 카운터가 초기화됩니다.
+- offscreen Blob 요청(`requestBlobUrl`·`sendOffscreenMessage`)은 15초 타임아웃(`withTimeout`, `BLOB_REQUEST_TIMEOUT_MS`)이 적용되며, 타임아웃 시 기존 data URL 폴백 규칙(≤2MB)을 그대로 따릅니다.
+- 파일명 sanitize(`sanitizeFilenameBasename`)는 금지 문자 외에 제어문자·末尾 마침표/공백까지 제거합니다(Windows 다운로드 거부 방지).
+
+### 8.1 종료 복구 상태 전이
+
+```text
+수집 중 --stop--> stopped 스냅샷 --persist 성공--> 저장됨(큐 미사용)
+                       \--persist 실패--> 종료 큐 적재
+종료 큐 --startup replay--> 저장 성공 시 큐에서 제거
+        \--저장 실패--> failedAttempts+1 (3회 미만: 다음 startup 재시도)
+        \--3회 연속 실패--> dead-letter 고정(재시도 중단, 항목·진단 보존)
+새 종료 스냅샷 enqueue 시 failedAttempts 초기화
+삭제: tombstone 기록 + 양쪽 백엔드·큐 제거. updateRunningSession은
+      백엔드 부재+tombstone 조건에서 거부하고, saveSession/import/replay는 허용.
+```
+
 - 코드 수정 후 가능하면 `lint`, `typecheck`, `test`, `build` 를 모두 확인합니다.
 
 ## 9. 관련 문서

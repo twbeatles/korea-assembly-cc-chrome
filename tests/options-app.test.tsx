@@ -38,6 +38,7 @@ const persistRecoveryMocks = vi.hoisted(() => ({
     lastPageExitPersistSessionId: null,
     lastPageExitPersistEntryCount: 0,
     lastPageExitPersistError: null,
+    lastReplayDeadLetterSessionIds: [],
     lastError: null,
   })),
   readPersistReplayDiagnostics: vi.fn(),
@@ -118,6 +119,7 @@ describe("options app", () => {
       lastPageExitPersistSessionId: "session_exit",
       lastPageExitPersistEntryCount: 7,
       lastPageExitPersistError: "Page exit failed once",
+      lastReplayDeadLetterSessionIds: [],
       lastError: "Cleanup failed once",
     });
   });
@@ -271,6 +273,38 @@ describe("options app", () => {
     );
     expect(screen.getAllByText("1건").length).toBeGreaterThan(0);
     expect(screen.getByText("2건")).toBeTruthy();
+    expect(screen.queryByText("재시도 중단된 복구")).toBeNull();
+  });
+
+  it("shows dead-lettered replay sessions in diagnostics view", async () => {
+    window.history.replaceState({}, "", "/options.html?view=diagnostics");
+    persistRecoveryMocks.readPersistReplayDiagnostics.mockResolvedValue({
+      lastReplayAt: "2026-03-13T09:30:00.000Z",
+      lastReplayQueuedCount: 1,
+      lastReplayReplayedCount: 0,
+      lastReplaySkippedCount: 1,
+      lastReplayFailedCount: 3,
+      lastReplayError: null,
+      lastCleanupAt: null,
+      lastCleanupDetectedCount: 0,
+      lastCleanupClosedCount: 0,
+      lastCleanupFailedCount: 0,
+      lastCleanupError: null,
+      lastQueueWriteError: null,
+      lastPageExitPersistAttemptAt: null,
+      lastPageExitPersistSessionId: null,
+      lastPageExitPersistEntryCount: 0,
+      lastPageExitPersistError: null,
+      lastReplayDeadLetterSessionIds: ["session_dead_1", "session_dead_2"],
+      lastError: null,
+    });
+
+    render(<App />);
+
+    await screen.findByText("최근 저장 복구");
+    expect(screen.getByText("재시도 중단된 복구")).toBeTruthy();
+    expect(screen.getByText(/2건 \(/)).toBeTruthy();
+    expect(screen.getByText(/session_dead_1/)).toBeTruthy();
   });
 
   it("renders the foreign-language noise filter guidance", async () => {

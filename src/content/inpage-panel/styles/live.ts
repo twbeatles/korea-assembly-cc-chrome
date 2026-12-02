@@ -153,6 +153,7 @@ export const liveStyle = `  .preview-box,
 
   .notice {
     box-sizing: border-box;
+    min-height: 32px;
     padding: 7px 10px;
     border-radius: var(--radius-sm);
     background: var(--tint-200);
@@ -161,6 +162,9 @@ export const liveStyle = `  .preview-box,
     color: var(--ink-500);
     line-height: 1.5;
     flex-shrink: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .notice[hidden] {

@@ -201,6 +201,8 @@ export interface PersistReplayDiagnostics {
   lastReplaySkippedCount: number;
   lastReplayFailedCount: number;
   lastReplayError: string | null;
+  /** 3회 연속 replay 실패로 재시도를 중단한 세션 id 목록 (항목은 보존). */
+  lastReplayDeadLetterSessionIds: string[];
   lastCleanupAt: string | null;
   lastCleanupDetectedCount: number;
   lastCleanupClosedCount: number;
@@ -218,6 +220,8 @@ export interface QueuedExitPersistRecord {
   sessionId: string;
   queuedAt: string;
   record: SessionRecord;
+  /** 누적 replay 실패 횟수. 임계값 초과 시 재시도 중단(dead-letter). */
+  failedAttempts: number;
 }
 
 export interface SessionLibraryPreview {

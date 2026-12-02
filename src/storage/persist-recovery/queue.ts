@@ -25,6 +25,9 @@ import {
   sanitizeQueuedRecord,
 } from "./sanitize";
 
+/** replay 연속 실패 임계값. 초과 시 재시도를 중단하고 진단에 고정한다. */
+export const QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES = 3;
+
 /** 종료 복구 큐 enqueue/list/clear (단일 책임: durable 큐 연산). */
 export async function queueExitPersistRecord(
   record: SessionRecord,
@@ -41,6 +44,8 @@ export async function queueExitPersistRecord(
     sessionId: record.id,
     queuedAt: new Date().toISOString(),
     record: cloneSessionRecord(record),
+    // 새 종료 스냅샷은 재시도 카운터를 초기화한다.
+    failedAttempts: 0,
   };
   memoryQueuedRecords.set(record.id, cloneQueuedRecord(nextRecord));
 
@@ -170,6 +175,50 @@ export async function listQueuedExitPersistRecords(): Promise<
   });
 
   return activeRecords.map(cloneQueuedRecord);
+}
+
+/**
+ * replay 실패를 1회 누적하고 새 누적 횟수를 반환한다.
+ * 항목·진단 갱신 실패는 호출측이 best-effort로 처리하도록 0을 반환한다.
+ */
+export async function recordQueuedReplayFailure(
+  sessionId: string,
+): Promise<number> {
+  if (!sessionId) {
+    return 0;
+  }
+
+  const current = memoryQueuedRecords.get(sessionId);
+  let attempts = (current?.failedAttempts ?? 0) + 1;
+
+  if (hasChromeStorageLocal()) {
+    try {
+      const storageKey = getQueuedRecordStorageKey(sessionId);
+      const snapshot = await chrome.storage.local.get(storageKey);
+      const stored = sanitizeQueuedRecord(snapshot[storageKey]);
+      attempts = (stored?.failedAttempts ?? current?.failedAttempts ?? 0) + 1;
+      if (stored) {
+        const next = cloneQueuedRecord({
+          ...stored,
+          failedAttempts: attempts,
+        });
+        memoryQueuedRecords.set(sessionId, next);
+        await chrome.storage.local.set({ [storageKey]: next });
+        return attempts;
+      }
+    } catch {
+      return 0;
+    }
+  }
+
+  if (current) {
+    memoryQueuedRecords.set(
+      sessionId,
+      cloneQueuedRecord({ ...current, failedAttempts: attempts }),
+    );
+    return attempts;
+  }
+  return 0;
 }
 
 export async function clearQueuedExitPersistRecord(

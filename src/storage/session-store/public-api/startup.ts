@@ -32,11 +32,15 @@ import {
   type StoredSessionRecord,
 } from "../../../core/subtitle-models";
 import {
+  addReplayDeadLetterSession,
   clearQueuedExitPersistRecord,
   clearQueuedExitPersistRecordsUpTo,
   isSessionDeleted,
   listQueuedExitPersistRecords,
+  QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES,
+  readPersistReplayDeadLetterSessionIds,
   recoverOrphanedExitPersistRecords,
+  recordQueuedReplayFailure,
   resetPersistRecoveryStateForTests,
 } from "../../persist-recovery";
 import {
@@ -163,6 +167,9 @@ export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySum
   await recoverOrphanedExitPersistRecords().catch(() => {
     // 고아 복구 실패해도 기존 인덱스 기준으로 replay 를 시도한다.
   });
+  const deadLetterSessionIds = new Set(
+    await readPersistReplayDeadLetterSessionIds().catch(() => [] as string[]),
+  );
   const queuedRecords = (await listQueuedExitPersistRecords()).sort(
     (left, right) =>
       left.record.updatedAt.localeCompare(right.record.updatedAt),
@@ -172,6 +179,12 @@ export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySum
   let failedCount = 0;
 
   for (const queuedRecord of queuedRecords) {
+    // 재시도 중단된 항목은 저장 시도를 반복하지 않고 건너뛴다. 항목 자체는
+    // 수동 복구를 위해 큐에 보존한다.
+    if (deadLetterSessionIds.has(queuedRecord.sessionId)) {
+      skippedCount += 1;
+      continue;
+    }
     try {
       const existingRecord = await loadSession(queuedRecord.sessionId);
       if (
@@ -189,6 +202,15 @@ export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySum
       await clearQueuedExitPersistRecord(queuedRecord.sessionId);
     } catch (error) {
       failedCount += 1;
+      const attempts = await recordQueuedReplayFailure(
+        queuedRecord.sessionId,
+      ).catch(() => 0);
+      if (attempts >= QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES) {
+        deadLetterSessionIds.add(queuedRecord.sessionId);
+        await addReplayDeadLetterSession(queuedRecord.sessionId).catch(() => {
+          // best-effort: 다음 startup에서 다시 카운트한다.
+        });
+      }
       logStoreError(
         `Failed to replay queued exit persist record for ${queuedRecord.sessionId}`,
         error,

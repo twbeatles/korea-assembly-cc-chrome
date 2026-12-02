@@ -10,12 +10,16 @@ export {
 export { markSessionDeleted, isSessionDeleted } from "./persist-recovery/index";
 export { createEmptyPersistReplayDiagnostics } from "./persist-recovery/index";
 export {
+  QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES,
   queueExitPersistRecord,
   listQueuedExitPersistRecords,
   clearQueuedExitPersistRecord,
   clearQueuedExitPersistRecordsUpTo,
+  recordQueuedReplayFailure,
 } from "./persist-recovery/index";
 export {
+  addReplayDeadLetterSession,
+  readPersistReplayDeadLetterSessionIds,
   recordPageExitPersistAttempt,
   readPersistReplayDiagnostics,
   writePersistReplayDiagnostics,

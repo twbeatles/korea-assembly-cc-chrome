@@ -261,6 +261,8 @@ export function createInPagePanel(
       if (renderedNotice !== nextNotice) {
         notice.textContent = nextNotice;
         notice.dataset.message = nextNotice;
+        // 한 줄 말줄임으로 잘리는 전문은 호버 툴팁으로 확인한다.
+        notice.title = nextNotice;
         renderedNotice = nextNotice;
       }
 

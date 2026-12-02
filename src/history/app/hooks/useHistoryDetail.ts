@@ -8,7 +8,7 @@ import {
 } from "../../../core/session-lineage";
 import {
   CAPTURE_OWNERSHIP_STORAGE_KEY,
-  isLiveCaptureOwnershipForSession,
+  resolveLiveCaptureSessionIds,
   type CaptureOwnershipSnapshot,
 } from "../../../content/runtime/capture-ownership";
 import {
@@ -83,7 +83,9 @@ export function useHistoryDetail({
   );
   const [panelSpeakerHighlightEnabled, setPanelSpeakerHighlightEnabled] =
     useState(DEFAULT_EXTENSION_SETTINGS.panelSpeakerHighlightEnabled);
-  const [liveCaptureSessionId, setLiveCaptureSessionId] = useState("");
+  const [liveCaptureSessionIds, setLiveCaptureSessionIds] = useState<string[]>(
+    [],
+  );
 
   const selectedLineageId =
     selectedLineageSummary?.lineageId ??
@@ -136,7 +138,9 @@ export function useHistoryDetail({
   const hasUnsavedSessionDraft = hasUnsavedNote || hasUnsavedMetadata;
   const captureInProgress =
     selectedSession?.status === "running" ||
-    Boolean(selectedSession && liveCaptureSessionId === selectedSession.id);
+    Boolean(
+      selectedSession && liveCaptureSessionIds.includes(selectedSession.id),
+    );
   const showingLineageView =
     lineageViewEnabled && hasLineageSegments && !!lineageAggregateSession;
   const shouldOfferSplitExport =
@@ -295,19 +299,11 @@ export function useHistoryDetail({
 
     const applyOwnershipSnapshot = (value: unknown): void => {
       const snapshot = value as CaptureOwnershipSnapshot | null;
-      if (
-        snapshot &&
-        typeof snapshot.sessionId === "string" &&
-        snapshot.sessionId
-      ) {
-        setLiveCaptureSessionId(
-          isLiveCaptureOwnershipForSession(snapshot, snapshot.sessionId)
-            ? snapshot.sessionId
-            : "",
-        );
+      if (!snapshot || typeof snapshot !== "object") {
+        setLiveCaptureSessionIds([]);
         return;
       }
-      setLiveCaptureSessionId("");
+      setLiveCaptureSessionIds(resolveLiveCaptureSessionIds(snapshot));
     };
 
     if (chrome.storage.local?.get) {
@@ -439,7 +435,8 @@ export function useHistoryDetail({
     hasUnsavedSessionDraft,
     discardUnsavedNoteDraft,
     captureInProgress,
-    liveCaptureSessionId,
+    liveCaptureSessionId: liveCaptureSessionIds[0] ?? "",
+    liveCaptureSessionIds,
     recentCopyLineCount,
     filenamePattern,
     txtExportTimestampsEnabled,
