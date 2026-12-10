@@ -42,6 +42,8 @@ export interface SessionDetailPanelProps {
   showStarredOnly: boolean;
   actionButtonsDisabled: boolean;
   captureInProgress: boolean;
+  /** 회의의 어느 세그먼트라도 수집 중일 수 있으면 true — 삭제를 막는다. */
+  lineageCaptureInProgress: boolean;
   noteDraft: string;
   tagDraft: string;
   categoryDraft: string;
@@ -135,6 +137,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
     showStarredOnly,
     actionButtonsDisabled,
     captureInProgress,
+    lineageCaptureInProgress,
     noteDraft,
     tagDraft,
     categoryDraft,
@@ -276,7 +279,12 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                     "선택한 기록을 삭제하고 있습니다.",
                   )
                 }
-                disabled={actionButtonsDisabled}
+                disabled={actionButtonsDisabled || lineageCaptureInProgress}
+                title={
+                  lineageCaptureInProgress
+                    ? "수집 중인 회의는 수집을 종료한 뒤 삭제할 수 있습니다."
+                    : undefined
+                }
               >
                 삭제
               </button>

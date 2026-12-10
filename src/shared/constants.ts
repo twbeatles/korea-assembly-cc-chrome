@@ -39,6 +39,18 @@ export const SESSION_SEGMENT_PRESETS = {
   },
 } as const;
 
+/**
+ * 사용자 지정 분할 임계값의 허용 범위. 최대값은 한 세그먼트의 직렬화 크기가
+ * SW persist 경계 상한(8 MiB · 5만 entry, `PERSIST_SESSION_RECORD_MAX_*`)보다
+ * 충분히 작게 유지되도록 잡는다. entry 당 메타데이터 약 0.4 KB + 한글 3 byte/자 기준
+ * 1만 문장 · 60만 자 ≈ 6 MB 이하.
+ */
+export const SESSION_SEGMENT_THRESHOLD_LIMITS = {
+  maxEntriesPerSegment: { min: 100, max: 10_000 },
+  maxCharsPerSegment: { min: 5000, max: 600_000 },
+  maxSegmentDurationMinutes: { min: 10, max: 600 },
+} as const;
+
 export const SUBTITLE_SELECTOR_CANDIDATES = [
   "#viewSubtit .smi_word:last-child",
   "#viewSubtit .smi_word",

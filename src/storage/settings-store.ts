@@ -1,4 +1,5 @@
 import {
+  SESSION_SEGMENT_THRESHOLD_LIMITS,
   DEFAULT_EXTENSION_SETTINGS,
   EXTENSION_STORAGE_KEY,
   SESSION_SEGMENT_PRESETS,
@@ -86,10 +87,12 @@ function sanitizeInteger(
   value: unknown,
   fallback: number,
   minimum: number,
+  maximum = Number.POSITIVE_INFINITY,
 ): number {
   const parsed = Number(value);
   if (Number.isInteger(parsed) && parsed >= minimum) {
-    return parsed;
+    // 상한 초과값은 사용자의 "크게" 의도를 살려 상한으로 맞춘다.
+    return Math.min(parsed, maximum);
   }
   return fallback;
 }
@@ -134,17 +137,20 @@ function resolveSegmentThresholds(
     maxEntriesPerSegment: sanitizeInteger(
       settings.maxEntriesPerSegment,
       DEFAULT_EXTENSION_SETTINGS.maxEntriesPerSegment,
-      100,
+      SESSION_SEGMENT_THRESHOLD_LIMITS.maxEntriesPerSegment.min,
+      SESSION_SEGMENT_THRESHOLD_LIMITS.maxEntriesPerSegment.max,
     ),
     maxCharsPerSegment: sanitizeInteger(
       settings.maxCharsPerSegment,
       DEFAULT_EXTENSION_SETTINGS.maxCharsPerSegment,
-      5000,
+      SESSION_SEGMENT_THRESHOLD_LIMITS.maxCharsPerSegment.min,
+      SESSION_SEGMENT_THRESHOLD_LIMITS.maxCharsPerSegment.max,
     ),
     maxSegmentDurationMinutes: sanitizeInteger(
       settings.maxSegmentDurationMinutes,
       DEFAULT_EXTENSION_SETTINGS.maxSegmentDurationMinutes,
-      10,
+      SESSION_SEGMENT_THRESHOLD_LIMITS.maxSegmentDurationMinutes.min,
+      SESSION_SEGMENT_THRESHOLD_LIMITS.maxSegmentDurationMinutes.max,
     ),
   };
 }

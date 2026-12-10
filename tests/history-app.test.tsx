@@ -27,6 +27,11 @@ const settingsStoreMocks = vi.hoisted(() => ({
 
 const sessionStoreMocks = vi.hoisted(() => ({
   buildSessionLibraryBackupExport: vi.fn(),
+  closeOrphanedRunningSessions: vi.fn(async () => ({
+    detectedCount: 0,
+    closedCount: 0,
+    failedCount: 0,
+  })),
   deleteAllSessions: vi.fn(),
   deleteSessionLineage: vi.fn(),
   deleteSession: vi.fn(),
@@ -805,13 +810,10 @@ describe("history app", () => {
 
   it("keeps a dirty note draft when the session library revision refreshes the same selection", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: "원본 페이지 열기" });
-
-    const noteInput = document.querySelector(
-      "textarea",
-    ) as HTMLTextAreaElement | null;
-    expect(noteInput).not.toBeNull();
-    fireEvent.change(noteInput!, { target: { value: "draft note" } });
+    const notePlaceholder = "이 기록에 대한 메모를 남겨두세요.";
+    const noteInput = await screen.findByPlaceholderText(notePlaceholder);
+    fireEvent.change(noteInput, { target: { value: "draft note" } });
+    await screen.findByDisplayValue("draft note");
 
     sessionStoreMocks.listSessionLineagesPage.mockResolvedValueOnce({
       lineages: [
@@ -827,7 +829,7 @@ describe("history app", () => {
       pageSize: 200,
     });
 
-    act(() => {
+    await act(async () => {
       storageListeners.forEach((listener) =>
         listener(
           {
@@ -846,7 +848,7 @@ describe("history app", () => {
         2,
       );
     });
-    expect(noteInput?.value).toBe("draft note");
+    expect(screen.getByDisplayValue("draft note")).toBe(noteInput);
   });
 
   it("discards a dirty note draft after confirmed refresh", async () => {
@@ -953,6 +955,7 @@ describe("history app", () => {
   it("disables structural entry edits while a selected session is still capturing", async () => {
     const session = buildSession({
       status: "running",
+      updatedAt: new Date().toISOString(),
       endedAt: null,
       subtitleCount: 2,
       entries: [
@@ -1005,6 +1008,10 @@ describe("history app", () => {
       true,
     );
     expect(screen.getByText(/수집 중인 기록입니다/)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "삭제" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     expect(
       (
         screen.getAllByRole("button", {

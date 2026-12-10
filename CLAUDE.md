@@ -12,6 +12,7 @@
 - 구버전 설정은 기본값을 먼저 합치지 않고 원본을 정규화해야 alias와 custom 분할 임계값이 보존된다.
 - Offscreen 문서는 SW 중단 후에도 살아 있을 수 있다. 다운로드 Blob 매핑은 매 작업 전에 최초 복원하고 변경을 직렬화한다. 이전 SW가 만든 URL도 완료·중단 시 revoke하며, 등록보다 먼저 완료된 다운로드는 현재 상태 조회로 정리한다.
 - 설정·다운로드 및 캡처/브리지 추가 감사는 `PROJECT_AUDIT_ROUND2.md`를 참고한다.
+- 1.0.18 기준 Round 3 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고한다.
 - 세션 쓰기는 양 백엔드의 최신 record를 비교한 뒤 mutator에 전달한다. IDB transaction 내부에서는 Chrome storage를 await하지 않는다. IDB 쓰기가 실패하면 transaction에서 읽은 원본도 폴백 병합에 사용한다.
 - IDB 원본을 읽지 못한 캡처 폴백에는 내부 `unreconciledFallback` 표식을 저장한다. 복구 후 원본 편집을 병합하되 폴백에서 명시적으로 비운 메타데이터도 존중한다. 표식은 JSON·정상 IDB 저장 정규화에서 제외한다.
 - 잠금 순서: 세션 ID Web Lock → 폴백 공용 Web Lock. 폴백 인덱스·metadata는 durable per-session 키에서 재구성하며, 인덱스·migration·삭제 모두 공용 잠금 안에서 처리한다. 최신 폴백 복사본은 조건부 정리한다.
@@ -281,7 +282,7 @@ src/
 - in-page panel `화면 비우기` 는 `hasPersistableContent` 와 별도 gating 을 사용해야 하며, running 상태이거나 preview/notice 가 남아 있을 때도 수동 reset 을 허용해야 합니다.
 - 자막 자동 활성화 성공은 `visible && (hasText || controlActive)`를 만족할 때만 인정해야 합니다.
 - options 숫자 필드는 canonical number state 와 별도 draft string state 를 유지하고, invalid draft 는 inline field error 로 표시하며 저장을 막아야 합니다.
-- 옵션 숫자 설정은 모두 정수만 허용해야 하며, UI `step=1` 과 storage sanitize 최소값 정책이 일치해야 합니다.
+- 옵션 숫자 설정은 정수만 허용합니다. 사용자 지정 분할 필드의 UI `min`·`max`와 저장 정규화는 `SESSION_SEGMENT_THRESHOLD_LIMITS`를 공유합니다.
 
 ## 8. 작업 시 주의사항
 
@@ -293,12 +294,12 @@ src/
 - offscreen Blob chunk split 은 surrogate pair 를 깨지 않는 code point 안전 방식이어야 합니다.
 - frame forwarding 은 탭 단위 storage-backed nonce 검증을 통과한 메시지만 top frame 에서 수용해야 하며, content script는 주기 재동기화와 mismatch 즉시 resync를 유지해야 합니다.
 - 세션 쓰기 잠금 순서는 `lineage:<id>` → 세션 id(`assembly-session-write:<id>`) → 폴백 공용(`assembly-fallback-library-write`) 이며, 삭제 경로도 같은 순서를 사용합니다. `deleteSessionLineage` 는 lineage 잠금 안에서 목록 확정→삭제→잔여 재조회(최대 3회, 잔여 시 오류)를 수행합니다.
-- `deleteSessionLineage`·`deleteAllSessions` 는 live capture(소유권 heartbeat 또는 persisted `running`)가 있으면 거부합니다. tombstone(`markSessionDeleted`)은 종료 큐 replay 경로만 확인하므로, 백업 복원처럼 일반 save/import가 삭제 기록을 되살리는 경우는 의도된 동작입니다.
-- 캡처 소유권 스냅샷은 단일 `sessionId` 외에 세션별 heartbeat 맵(`sessions`)을 함께 유지합니다. 다중 탭 수집 시 먼저 시작한 탭의 삭제 가드가 무력화되지 않으며, history 삭제 가드·표시는 `resolveLiveCaptureSessionIds` 집합 기준으로 판정합니다.
+- 회의·전체 삭제와 자막 구조 편집은 최근 heartbeat 또는 최근에 갱신된 `running` 기록을 보호합니다. `running`은 heartbeat와 기록 갱신이 모두 5분 넘게 오래됐을 때 고아로 판정합니다. History 진입 시 세션 잠금 안에서 재확인하고 마지막 저장 시각을 유지하며 닫습니다.
+- 캡처 소유권 스냅샷은 세션별 heartbeat 맵(`sessions`)을 유지합니다. 같은 중계 origin의 claim·heartbeat·release는 Web Lock을 공유합니다. History 회의 삭제 버튼은 선택 회의의 세그먼트 상태를 확인하며, 선택·전체 삭제는 저장소 가드에서 확인합니다.
 - `updateRunningSession`(수집 중 autosave)은 양쪽 백엔드에 기록이 없고 tombstone만 남은 세션을 거부합니다(`DELETED_SESSION_WRITE_ERROR`). 삭제된 기록의 명시적 복원(`saveSession`/import/replay)은 허용하므로 복원 후 이어지는 수집은 막지 않습니다.
-- `deleteAllSessions` 는 시작 시점 id 집합으로 범위를 고정하고, 범위 전체에 tombstone+큐 정리를 수행한 뒤 잔여·신규 running을 사후 검증합니다.
+- `deleteAllSessions`는 조회로 확정한 ID를 기준으로 IndexedDB·폴백·종료 큐를 정리합니다. 목록 조회가 실패한 저장소는 오류를 보고하며, 정리 후 대상 잔여 기록과 새 `running` 기록을 확인합니다.
 - 종료 큐 replay는 연속 3회 실패한 항목을 dead-letter로 고정하고 재시도를 중단합니다(항목 보존, `lastReplayDeadLetterSessionIds` 진단 노출). 새 종료 스냅샷이 들어오면 카운터가 초기화됩니다.
-- offscreen Blob 요청(`requestBlobUrl`·`sendOffscreenMessage`)은 15초 타임아웃(`withTimeout`, `BLOB_REQUEST_TIMEOUT_MS`)이 적용되며, 타임아웃 시 기존 data URL 폴백 규칙(≤2MB)을 그대로 따릅니다.
+- Offscreen Blob 요청은 15초 타임아웃과 기존 data URL 폴백 규칙을 적용합니다. 타임아웃 이후 도착한 생성 응답의 URL은 즉시 회수합니다.
 - 파일명 sanitize(`sanitizeFilenameBasename`)는 금지 문자 외에 제어문자·末尾 마침표/공백까지 제거합니다(Windows 다운로드 거부 방지).
 
 ### 8.1 종료 복구 상태 전이

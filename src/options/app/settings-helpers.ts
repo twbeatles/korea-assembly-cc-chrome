@@ -1,4 +1,7 @@
-import { isSupportedAssemblySiteUrl } from "../../shared/constants";
+import {
+  isSupportedAssemblySiteUrl,
+  SESSION_SEGMENT_THRESHOLD_LIMITS,
+} from "../../shared/constants";
 import { getTab, queryTabs } from "../../shared/chrome-api";
 import type {
   ContentToPopupMessage,
@@ -223,17 +226,29 @@ export function getFieldMin(field: keyof ExtensionSettings): number {
     case "pollingFallbackIntervalMs":
       return 100;
     case "maxEntriesPerSegment":
-      return 100;
     case "maxCharsPerSegment":
-      return 5000;
     case "maxSegmentDurationMinutes":
-      return 10;
+      return SESSION_SEGMENT_THRESHOLD_LIMITS[field].min;
     case "maxBufferLength":
       return 1000;
     case "runningAutoSaveDebounceMs":
       return 250;
     default:
       return 1;
+  }
+}
+
+/** 상한이 있는 숫자 필드의 최대값. 상한이 없으면 undefined. */
+export function getFieldMax(
+  field: keyof ExtensionSettings,
+): number | undefined {
+  switch (field) {
+    case "maxEntriesPerSegment":
+    case "maxCharsPerSegment":
+    case "maxSegmentDurationMinutes":
+      return SESSION_SEGMENT_THRESHOLD_LIMITS[field].max;
+    default:
+      return undefined;
   }
 }
 
@@ -288,6 +303,11 @@ export function validateNumberDraft(
 
   if (numericValue < getFieldMin(field)) {
     return `${getFieldMin(field)} 이상이어야 합니다.`;
+  }
+
+  const maximum = getFieldMax(field);
+  if (maximum !== undefined && numericValue > maximum) {
+    return `${maximum} 이하여야 합니다.`;
   }
 
   return undefined;

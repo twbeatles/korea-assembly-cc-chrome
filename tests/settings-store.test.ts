@@ -1,7 +1,29 @@
 import { DEFAULT_EXTENSION_SETTINGS } from "../src/shared/constants";
 import { sanitizeSettings } from "../src/storage/settings-store";
+import { validateNumberDraft } from "../src/options/app/settings-helpers";
 
 describe("settings store", () => {
+  it("uses the same custom segmentation maximums for old settings and option inputs", () => {
+    const settings = sanitizeSettings({
+      segmentPreset: "custom",
+      maxEntriesPerSegment: 50_001,
+      maxCharsPerSegment: 8_000_000,
+      maxSegmentDurationMinutes: 601,
+    });
+
+    expect(settings).toMatchObject({
+      segmentPreset: "custom",
+      maxEntriesPerSegment: 10_000,
+      maxCharsPerSegment: 600_000,
+      maxSegmentDurationMinutes: 600,
+    });
+    expect(
+      validateNumberDraft("maxEntriesPerSegment", "10000"),
+    ).toBeUndefined();
+    expect(validateNumberDraft("maxEntriesPerSegment", "10001")).toBe(
+      "10000 이하여야 합니다.",
+    );
+  });
   it("sanitizes new autosave, copy, and segmentation settings", () => {
     const sanitized = sanitizeSettings({
       runningAutoSaveEnabled: false,

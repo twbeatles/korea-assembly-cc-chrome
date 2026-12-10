@@ -498,19 +498,24 @@ describe("service worker command helpers", () => {
     );
   });
 
-  it("falls back to a data URL when the blob request hangs", async () => {
+  it("falls back after the Blob timeout and revokes the late URL", async () => {
     const downloadByUrl = vi.fn(async () => 37);
     const onBlobFallbackError = vi.fn();
+    const revokeBlobUrl = vi.fn(async () => undefined);
+    let resolveLateBlob!: (url: string) => void;
+    const lateBlob = new Promise<string>((resolve) => {
+      resolveLateBlob = resolve;
+    });
 
     const downloadId = await downloadExportWithFallback(
       "session.json",
       "{}",
       "application/json",
       {
-        requestBlobUrl: () => new Promise<string>(() => undefined),
+        requestBlobUrl: () => lateBlob,
         downloadByUrl,
         persistBlobDownload: vi.fn(async () => undefined),
-        revokeBlobUrl: vi.fn(async () => undefined),
+        revokeBlobUrl,
         toDataUrl: vi.fn(() => "data:application/json;base64,e30="),
         onBlobFallbackError,
         requestBlobUrlTimeoutMs: 20,
@@ -523,6 +528,10 @@ describe("service worker command helpers", () => {
       "data:application/json;base64,e30=",
       "session.json",
     );
+    resolveLateBlob("blob:late");
+    await vi.waitFor(() => expect(revokeBlobUrl).toHaveBeenCalledOnce());
+    expect(revokeBlobUrl).toHaveBeenCalledWith("blob:late");
+    expect(downloadByUrl).toHaveBeenCalledOnce();
   });
 
   it("does not fall back to a data URL when the payload is too large", async () => {

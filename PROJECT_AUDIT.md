@@ -1,228 +1,272 @@
-# Project Audit
+# Project Audit — 기능 구현 · 런타임 안정성 (Round 3)
 
-> 대상: `korea-assembly-cc-chrome` (국회 AI 자막 추출기, Manifest V3), 버전 1.0.17
-> 기준: 작업 트리(커밋 `463d946` + 미커밋 수정 7개 파일 포함), 감사일 2026-12-02
-> 원칙: 코드 수정 없이 리포트만 작성. 반증되지 않은 문제만 이슈로 남김.
+> 대상: `korea-assembly-cc-chrome` 1.0.18 (Manifest V3 Chrome 확장), 기준 커밋 `c0d608f`
+> 감사일: 2026-12-10 (Asia/Seoul). 아래 발견 사항과 검증 수치는 수정 전 기준 커밋을 설명한다. 후속 구현과 검증 결과는 [Round 3 대응 기록](AUDIT_REMEDIATION.md#round-3-대응)에서 확인할 수 있다.
+> 이전 감사: 2026-11-05 · 2026-12-02 감사 본문은 git 이력에 보존되어 있다(`git show c0d608f:PROJECT_AUDIT.md`). 그 결과 수정 내역은 [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md)와 [PROJECT_AUDIT_ROUND2.md](PROJECT_AUDIT_ROUND2.md)에 있다. 이 문서는 1.0.18에서 **새로 확인했거나 아직 남은 문제**만 이슈로 다룬다.
 
 ## 1. Executive Summary
 
-전반적으로 저장소 계층(dual-backend + Web Locks 직렬화 + tombstone + 종료 큐 replay)과 캡처 파이프라인(fallback commit 게이트, reset grace, rollover 토큰)이 치밀하게 설계되어 있고, 테스트 692개·타입체크가 모두 통과한다. 데이터 영구 유실로 이어지는 경로는 발견하지 못했다.
+전체 상태는 **양호 (Acceptable)**, 잔여 위험도는 **Medium**이다. Critical 결함과 사용자가 모르게 데이터를 잃는 경로는 확인하지 못했다. 단위 테스트 705개, 타입체크(TS7), ESLint, Prettier가 모두 통과했다.
 
-다만 발견된 무결성 문제는 **삭제의 방향이 아니라 부활의 방향**이다. 캡처 소유권이 브라우저당 단일 슬롯이어서, 두 탭이 서로 다른 세션을 수집할 때 먼저 수집 시작한 탭의 삭제 가드가 무력화되고, 살아있는 탭의 autosave가 삭제된 기록을 되살린다.
+1.0.18의 삭제 가드·tombstone·타임아웃 수정 자체는 의도대로 동작한다. 다만 수정 과정에서 생긴 결함 1건과 가드의 빈틈 3건을 확인했다.
 
-- 전체 위험도: **Acceptable (조건부 양호)** — 단일 탭·정상 사용에서는 안전, 다중 탭 삭제 시나리오에서만 문제
-- 가장 중요한 문제 3개
-  1. 단일 슬롯 소유권 → 탭 간 삭제 가드 우회 + autosave 부활 (High / Confirmed)
-  2. Offscreen Blob 요청 무타임아웃 → 대용량 내보내기 무응답 hang 가능 (Medium / Likely)
-  3. `deleteAllSessions`의 fail-open + 락 없는 전체 삭제와 동시 autosave 경합 (Medium / Likely)
-- 데이터 손상/유실 가능성: 영구 유실 경로는 확인되지 않음. 반대로 **삭제된 기록이 되살아나는 무결성 문제**가 있음.
-- 가장 먼저 수정해야 할 영역: `src/content/runtime/capture-ownership.ts`의 소유권 모델(세션별 추적)과 삭제 가드(`deletions.ts`)의 정합성.
+| ID        | 제목                                                                                                    | 심각도 | 우선순위 | 신뢰도                                       |
+| --------- | ------------------------------------------------------------------------------------------------------- | ------ | -------- | -------------------------------------------- |
+| ISSUE-001 | 새 running 세션의 첫 autosave가 IDB 트랜잭션 안에서 Chrome storage를 await해 항상 폴백 저장소로 우회    | Low    | P1       | Confirmed                                    |
+| ISSUE-002 | 회의(lineage) 삭제 가드가 persisted `running`을 보지 않아, heartbeat가 지연되면 수집 중인 회의가 삭제됨 | Medium | P1       | Confirmed (가드 경로) · 트리거 빈도는 미측정 |
+| ISSUE-003 | 비정상 종료로 남은 `running` 기록이 브라우저 재시작 전까지 전체 삭제·구조 편집을 막음                   | Medium | P2       | Likely                                       |
+| ISSUE-004 | 사용자 지정 분할 임계값에 상한이 없어, SW 저장 상한(8 MiB·5만 entry)을 넘으면 모든 저장이 거부됨        | Low    | P3       | Likely                                       |
+| ISSUE-005 | `deleteAllSessions`가 범위 고정 이후 생긴 기록까지 `clear()`로 지움 (주석·사후 검증과 불일치)           | Low    | P3       | Likely                                       |
+
+**데이터 손상 가능성:** 레코드 구조가 깨지는 경로는 확인하지 못했다. 현실적인 위험은 ISSUE-002다. 수집 중인 회의를 사용자가 확인 대화상자를 거쳐 삭제할 수 있고, 그러면 이전 세그먼트는 영구 삭제되며 진행 중 세그먼트는 수집 종료 시 단독 기록으로 되살아난다. 의도와 다른 부분 상태가 남는 셈이다. ISSUE-001은 데이터 유실 없이 다음 autosave에서 자동 복구된다.
 
 ## 2. Project Understanding
 
-### 프로젝트 목적
-
-국회 의사중계(`assembly.webcast.go.kr` / `webcast.assembly.go.kr`)의 AI 자막을 실시간 수집·저장·검색·내보내기(TXT/SRT/VTT/JSON/MD/CSV)하는 Chrome 확장. 수집 데이터는 브라우저 로컬에만 저장되며 외부 전송 없음.
-
-### 주요 entrypoint
-
-| 진입점                                | 파일                                                                                                                                    |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Content script (all frames)           | [content-script.ts](src/content/content-script.ts) → `src/content/app/runtime/*` (orchestrator)                                         |
-| Background SW                         | [service-worker.ts](src/background/service-worker.ts) → `service-worker-commands.ts`                                                    |
-| In-page 우측 패널                     | [inpage-panel/](src/content/inpage-panel/) (DOM builder + render + styles)                                                              |
-| Popup / History / Options / Sidepanel | [popup/](src/popup/), `history.html` + [history/app/](src/history/app/), [options/app/](src/options/app/), [sidepanel/](src/sidepanel/) |
-| Offscreen (Blob 생성)                 | [offscreen/main.ts](src/offscreen/main.ts)                                                                                              |
-| 주입 옵저버 (page world)              | [injected-observer/](src/content/injected-observer/) (`MutationObserver`)                                                               |
-
-### 핵심 모듈
-
-- `src/core/subtitle-pipeline/` — 순수 파이프라인: `capture → reconcile → preview gate → noise filter → commit/merge`
-- `src/core/live-capture.ts` — `normalizeCaptureEvent` (rows 유무로 structured/fallback 판정), live row ledger
-- `src/content/app/runtime/orchestrator/runtime-core/` — 상태 bag(`context.ts`) + 15개 도메인 모듈. 공개 진입은 `createContentRuntime` 하나
-- `src/storage/session-store/` — IDB(청크 분할 저장) 우선 + `chrome.storage.local` 폴백 + 메모리 폴백. `session-write-queue.ts`로 Web Locks + 인메모리 2중 직렬화
-- `src/storage/persist-recovery/` — 종료 큐(`queue.ts`), tombstone(`tombstones.ts`), 진단, startup replay
-- `src/background/blob-download-tracker.ts` — SW 재시작 후에도 Blob URL 매핑 복원·직렬 정리
-
-### 데이터 저장 방식
-
-- 세션 레코드: IndexedDB(`sessions` + `entry chunks`, schema v5, `lineageId` 인덱스) 우선, 실패 시 per-session 폴백 키로 우회. 런타임 전체 중단은 open/capability 실패 때만
-- 쓰기 순서: 양 백엔드 최신 레코드 비교 → mutator → IDB 트랜잭션 → 성공 시 폴백 복사 best-effort 정리
-- 락 순서: `lineage:<id>` → `assembly-session-write:<id>` → `assembly-fallback-library-write` (역방향 중첩 없음 확인)
-- 삭제 표식: `markSessionDeleted` tombstone이 종료 큐 부활을 막음 (단, 아래 ISSUE-001의 부활 경로는 tombstone을 우회)
-
-### 외부 의존성
-
-Chrome APIs (`storage.local`, `downloads`, `offscreen`, `scripting`, `sidePanel`, Web Locks), 의사중계 페이지 DOM(구조 변경 시 인식 저하 — README에 명시). 런타임 npm 의존성은 `react`만. 테스트용 `fake-indexeddb`, `jsdom`.
-
-### 핵심 실행 흐름
-
-`Content script → handleTopFrameEvent → normalizeCaptureEvent → analyzeCaptureCommit → commitLiveRow/applyPreview → scheduleRunningPersist → SW PERSIST_SESSION_RECORD → updateRunningSession`
-
-`Stop → stopCaptureUnlocked → queued rollover drain → finalizeSession → persistStoppedSession → (실패 시 종료 큐 적재) → startup replay/closeRunningSessionsOnStartup`
-
-`Export → history/page → SW DOWNLOAD_SESSION_EXPORT → exportSessionData → downloadExportWithFallback → offscreen Blob URL → chrome.downloads (saveAs, uniquify) → tracker revoke`
+- **목적:** 국회 의사중계(`assembly.webcast.go.kr`, 보조 `webcast.assembly.go.kr`)의 AI 자막을 실시간으로 수집하고, 로컬에 저장·검색·편집하며 TXT/SRT/VTT/JSON/MD/CSV로 내보낸다. 외부 서버로 전송하지 않는다.
+- **구조:** Vite + `@crxjs` + React + TypeScript. 런타임 npm 의존성은 `react`/`react-dom`뿐이다.
+  - Content script(all frames): `content-script.ts` → `app/runtime/orchestrator/runtime-core/*`. 상태 bag `ctx`와 15개 도메인 모듈로 구성된다.
+  - Page world observer: `injected-observer/*`. `MutationObserver`가 토큰이 붙은 `postMessage`로 content script에 이벤트를 넘긴다.
+  - Service worker: `service-worker.ts`, `service-worker-commands.ts`. 명령 분기, persist, export, offscreen Blob, startup 복구를 맡는다.
+  - UI: in-page 패널(closed shadow), popup, history, options, sidepanel.
+- **핵심 실행 흐름 (확인한 경로)**
+  - 수집: `observer/polling → bindBridgeMessages(token·nonce 검증) → handleTopFrameEvent → normalizeCaptureEvent → structured commit 또는 fallback commit gate → ctx.state → scheduleRunningPersist → SW PERSIST_SESSION_RECORD(isValidPersistSessionRecordPayload) → updateRunningSession → writeMutatedSessionRecord(Web Lock) → IDB 트랜잭션 / 실패 시 chrome.storage 폴백`
+  - 종료: `stopCaptureUnlocked → 대기 이벤트 drain → finalizeSession → releaseCaptureOwnership → persistStoppedSession(saveSession) → 실패 시 failed guard + 종료 큐 → startup replay(dead-letter 3회)`
+  - 분할: `commit → resolveRuntimeSessionSegmentationReason → rollOverRunningSessionSegment(token) → saved persist → 새 세그먼트 상태`. 진행 중 도착한 이벤트는 큐(최대 2048)에 쌓였다가 flush된다.
+  - 삭제: `history → deleteSessionLineage(lineage 락 → 세션 락) / deleteAllSessions(가드 → 범위 고정 → clear → tombstone → 사후 검증)`
+  - 내보내기: `history/패널 → DOWNLOAD_SESSION(_LINEAGE)_EXPORT → exportSessionData → offscreen Blob URL(15초 타임아웃) → chrome.downloads(saveAs) → blob tracker revoke`. 실패하면 2 MiB 이하만 data URL로 내보낸다.
+- **저장 방식:** IndexedDB(schema 5, `sessions` + entry chunk store, `lineageId`·`status` 인덱스)를 우선 쓰고, 실패하면 `chrome.storage.local`의 세션별 폴백 키, 그다음 메모리로 내려간다. 잠금 순서는 `lineage:<id>` → `assembly-session-write:<id>` → `assembly-fallback-library-write`이고 Web Locks와 인메모리 큐를 함께 쓴다. 종료 큐·tombstone·소유권 스냅샷·설정은 모두 `chrome.storage.local`에 둔다.
+- **외부 의존성:** Chrome API(storage, downloads, offscreen, scripting, sidePanel, tabs), Web Locks, 의사중계 페이지 DOM(`#viewSubtit` 계약), 형제 저장소 `korea-assembly-cc`(parity 계약, 선택 사항).
 
 ## 3. Audit Coverage & Limitations
 
-### 실제 확인한 주요 모듈
+**읽은 문서·설정:** README, AGENTS.md, CLAUDE.md, 이전 감사 3종, `package.json`, `vitest.config.ts`, `.gitignore`, `manifest.json` 버전 필드. GEMINI.md는 CLAUDE.md와 같은 계열의 에이전트 컨텍스트로 보고 개요만 확인했다.
 
-- 캡처 수신·커밋: `capture-events.ts`(`handleTopFrameEvent`), `subtitle-event-handler.ts`, `polling.ts`, `fallback-commit.ts`, `core/subtitle-pipeline/commit.ts`, `core/live-capture.ts`
-- 중지·세그먼트: `session-lifecycle.ts`(`stopCaptureUnlocked`, `resetRuntimeState`, `rollOverRunningSessionSegment`)
-- 영속화: `persistence.ts`, `page-exit-persist.ts`, `session-write-queue.ts`, `mutations.ts`, `mutations-internal.ts`(`writeSessionRecordUnlocked` 전문), `deletions.ts`(전문), `startup.ts`(`closeRunningSessionsOnStartup`, `replayQueuedExitPersistRecords`), `persist-recovery/queue.ts`·`tombstones.ts`(전문)
-- 소유권: `content/runtime/capture-ownership.ts`(전문), `runtime-core/ownership.ts`, history `useHistoryDetail.ts` 소유권 구독부
-- 백그라운드: `service-worker.ts`(전문), `service-worker-commands.ts`(`handleBackgroundCommand`·`downloadExportWithFallback` 전문), `blob-download-tracker.ts`(전문), `offscreen/main.ts`(전문), `shared/chrome-api.ts`, `shared/filename-pattern.ts`, `core/timeline.ts` 파일명부
-- 패널 렌더: `inpage-panel/controller/render.ts`, `styles/live.ts`, `panel-host.ts`(메시지 핸들러)
+**직접 검토한 코드 (전문 또는 해당 함수 전체)**
 
-### CodeGraph로 분석한 호출 관계
+- 저장소: `public-api/deletions.ts`(전문), `public-api/mutations.ts`(`saveSession`·`updateRunningSession`·구조 편집 가드), `mutations-internal.ts`(`writeSessionRecordUnlocked`·`writeFallbackWithMutator`), `idb/database.ts`(`withSessionStoresTransaction`·`tryIndexedDb`), `public-api/startup.ts`(`replayQueuedExitPersistRecords`·`closeRunningSessionsOnStartup`), `persist-recovery/tombstones.ts`, `fallback/storage.ts`(`clearFallbackRecords`), `public-api/import-export.ts`(`importSessionRecords` 앞부분)
+- 소유권: `content/runtime/capture-ownership.ts`(전문), `runtime-core/ownership.ts`(전문)
+- 캡처·생명주기: `runtime-core/session-lifecycle.ts`(90–509행), `runtime-core/persistence.ts`, `runtime-core/fallback-commit.ts`(`commitFallbackCandidate`), `runtime-core/capture-events.ts`(`handleTopFrameEvent` 앞부분, 큐/flush), `runtime-core/bindings.ts`(`bindBridgeMessages`), `frame-coordinator.ts`, `segment-rollover.ts`, `subtitle-pipeline/lifecycle.ts`
+- 백그라운드: `service-worker-commands.ts`(전문), `service-worker.ts`(offscreen·download·startup 부분), `blob-download-tracker.ts`
+- 설정: `settings-store.ts`(`sanitizeInteger`·`resolveSegmentThresholds`), `options/app/settings-helpers.ts`(`getFieldMin`), `segmentation-policy.ts`
+- History: `useHistoryDetail.ts`(`captureInProgress`), `useHistoryLibrary.ts`(`handleDelete`·`handleDeleteChecked`), `SessionDetailPanel.tsx`(삭제 버튼 gating)
 
-`codegraph explore` 4회: (1) entrypoint 38 심볼, (2) 캡처·중지·종료큐 flow (`stopCapture → handleTopFrameEvent → commitLiveRow` 경로 확인), (3) 저장소 락·삭제·마이그레이션 36 심볼 (락 순서 `lineage → session → fallback` 및 중첩 방향 확인), (4) 백그라운드·소유권·설정 67 심볼. `saveSession` 호출자 11곳, `deleteSessionLineageUnlocked` 호출 관계, `isLiveCapturingSession` 호출자 4곳을 blast radius로 추적.
+**분석 도구**
 
-### 실행한 테스트
+- CodeGraph MCP `codegraph_explore` 5회. 확인한 대상은 startup 복구 흐름, `writeMutatedSessionRecord → writeSessionRecordUnlocked → withSessionStoresTransaction` 호출 경로와 blast radius(`writeMutatedSessionRecord` 호출자 9곳, `isSessionDeleted` 7곳), autosave 스케줄, 분할·fallback commit 경로다.
+- **한계:** 인덱스가 이전 추출 엔진(CodeGraph v1.6.4, extraction 29)으로 만들어져 실행 엔진(v1.6.7)보다 오래됐다. 반환 소스는 디스크에서 다시 읽은 현재 코드지만, 일부 심볼(`runStartupRecovery` 등 질의어)은 인덱스에 없었다. 누락분은 `grep`/`sed` 직접 열람으로 보완했다. 인덱스는 재생성하지 않았다.
 
-- `npx vitest run`: **97개 파일·692개 테스트 전부 통과** (소요 약 51초)
-- `npm run typecheck` (TS7): 통과. Node v26.14.0 / `.nvmrc` 26 일치
-- `npx eslint` (변경 7개 파일): 통과. `prettier --check`: 통과
+**실행한 검증**
 
-### 확인하지 못한 환경/외부 서비스
+| 명령                                          | 결과                                                                                                      |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `npx vitest run`                              | **97 files / 705 tests 통과** (41.6초). stderr는 장애 주입 테스트의 예상 로그뿐이고 unhandled rejection 0 |
+| `npm run typecheck` (TS7)                     | 통과                                                                                                      |
+| `npx eslint .`                                | 통과                                                                                                      |
+| `npx prettier --check .`                      | 통과                                                                                                      |
+| 임시 재현 테스트 (`tests/` 아래 작성 후 삭제) | ISSUE-001·002·003 재현 (§4 근거 참조). 실행 후 파일을 삭제했고 작업 트리는 clean으로 복귀                 |
 
-- 실제 국회 중계 페이지 DOM에서의 수집 (방송 시간 외·외부망 미접속), 실제 2개 탭 동시 수집 재현, SW 강제 중단 타이밍, 보조 호스트(`webcast.assembly.go.kr`) 도달성, 데스크톱 저장소(`korea-assembly-cc`, 형제 repo 부재로 parity 비교 미실행)
+**실행하지 않은 검증:** `npm run test:coverage`, `typecheck:ts6`, `npm audit`, `npm run build`, 확장 E2E 스모크(`verify:e2e`, `test:e2e:extension`), 형제 저장소 parity 검사. 실제 국회 중계 페이지, 실제 Chrome의 백그라운드 타이머 쓰로틀링, 렌더러 크래시, macOS·Linux도 확인하지 않았다. 재현 테스트는 jsdom + `fake-indexeddb` + Chrome storage mock 환경이며 실제 브라우저 실행이 아니다.
 
-### CodeGraph·분석상의 한계
+**반증되어 제외한 후보**
 
-- CodeGraph 인덱스 기준일 2026-12-01 — 미커밋 수정(알림 깜빡임 완화 7파일)은 직접 읽기+테스트로 보완
-- `chrome.*` API 실제 동작(쓰로틀·할당량)은 문서·코드 추론이며 브라우저 재현 없음
-- 반증된 항목은 High-Risk에서 제외하고 아래에 근거와 함께 기록
+- _분할 중 fallback 타이머 commit 유실:_ `commitFallbackCandidate`는 `segmentRolloverInFlight`를 확인하지 않는다. 하지만 기존 세그먼트가 여전히 임계값을 넘으므로 새 commit은 새 토큰으로 두 번째 롤오버를 일으키고, 첫 롤오버는 토큰 불일치로 상태를 바꾸지 않는다. 그 entry는 두 번째 saved snapshot에 포함되므로 유실이 없다.
+- _offscreen 15초 타임아웃이 대용량 export를 오판:_ 전체 본문을 메시지 1건으로 보내며, 64 MiB 메시지 한도와 오류 매핑은 이미 문서화되어 있다. 현실적인 크기에서 15초를 넘는 근거를 찾지 못했다.
+- _외부 페이지의 SW 명령 위조:_ `isMessageFromOwnExtension`이 `sender.id`를 확인하고 `externally_connectable`도 없다. 프레임 전달은 nonce와 동일 origin `postMessage`를 쓴다. 페이지 world 토큰 노출은 `SECURITY.md`의 위협 모델(신뢰 호스트)대로다.
+- _HTML 주입:_ `src`에 `innerHTML`·`dangerouslySetInnerHTML`·`eval` 사용이 없다.
+- _import의 running 부활, `sourceUrl` 주입:_ `normalizeImportedSessionStatus`와 allow-list sanitize로 처리된다 (기존 테스트 존재).
 
-### 반증되어 제외한 후보
+## 4. Findings
 
-- 단일 `deleteSession`의 수집 중 가드 부재: 호출자가 SW `DELETE_SESSION_RECORD` ← 정지 플로우(`persistStoppedSession`)의 빈 세션 정리뿐이라 사용자 도달 불가. 제외
-- `PERSIST_SESSION_RECORD` 8MB 상한 vs `storage.local` 할당량: `unlimitedStorage` 권한 보유로 회피. 제외
-- 파일명 `..`/구분자: `sanitizeFilenameBasename`이 `\/:*?"<>|` 제거 + Chrome이 다운로드 경로로 제한. 제외 (단,末尾 마침표·제어문자는 §5 gap)
-- Offscreen 중복 생성 경합: `already exists` 오류를 잡아내고, 핸들러가 항상 `sendResponse`하므로 교착 없음. 타임아웃만 §4 ISSUE-002로 남김
-- 업데이트 시 `closeRunningSessionsOnStartup`이 수집 중 세션을 닫는 문제: 업데이트 시 content script 컨텍스트가 무효화되어 autosave가 중단되므로 되살아나지 않음. 제외
+### [ISSUE-001] 새 running 세션의 첫 autosave가 IDB 트랜잭션 안에서 Chrome storage를 await해 폴백 저장소로 우회된다
 
-## 4. High-Risk Issues
+- **위치:** [mutations.ts:198-228](src/storage/session-store/public-api/mutations.ts#L198-L228) `updateRunningSession`의 mutator(212–214행 `await isSessionDeleted(sessionId)`), [mutations-internal.ts:262-286](src/storage/session-store/mutations-internal.ts#L262-L286) `writeSessionRecordUnlocked`(277행 `await mutate(latest)`가 `readwrite` 트랜잭션 안에서 실행됨), [tombstones.ts:36-75](src/storage/persist-recovery/tombstones.ts#L36-L75)(60행 `chrome.storage.local.get`)
+- **심각도 및 우선순위:** Low / **P1**. 영향은 작지만 모든 수집 세션의 hot path이고 문서화된 불변식을 어긴다. 수정도 간단하다.
+- **신뢰도:** Confirmed (재현 테스트)
+- **문제 및 발생 조건:** 1.0.18에서 autosave 부활 방지를 위해 넣은 tombstone 검사가 IDB 트랜잭션 콜백 **안**에서 실행된다. `latest`가 없을 때, 즉 **새 세션이나 새 세그먼트의 첫 autosave마다** `isSessionDeleted`가 메모리 tombstone을 못 찾고 `chrome.storage.local.get`을 await한다. 그동안 IDB 요청이 없으므로 트랜잭션이 auto-commit되고, 이어지는 `put`이 실패한다(`IndexedDB transaction failed`). `tryIndexedDb`는 이 오류를 일시 실패로 처리해 `writeFallbackWithMutator`로 넘기고, 기록은 `chrome.storage.local` 폴백 키에 저장된다.
+- **실제 영향:**
+  - 데이터 유실은 없다. 다음 autosave에서 `latest`가 존재하므로 await 없이 IDB에 저장되고 폴백 복사본은 정리된다. 첫 autosave 직후 수집을 종료해도 `saveSession` 경로가 IDB에 저장한다.
+  - 대신 매 세션·세그먼트마다 불필요한 폴백 저장이 1회 일어난다. 이 저장은 공용 폴백 Web Lock과 인덱스·metadata 재작성을 동반한다. SW 콘솔에도 `[session-store] IndexedDB operation failed, falling back` 경고가 남는다. 수집 진단이나 장애 분석 때 실제 IDB 장애와 구분되지 않는다는 점이 운영상 비용이다. 폴백 인덱스 재작성 비용은 계측하지 않았다.
+- **코드·테스트 근거:**
+  - [mutations-internal.ts:256-258](src/storage/session-store/mutations-internal.ts#L256-L258)의 주석 자체가 이 위험을 경고한다("awaiting another storage API inside an IDB transaction can let that transaction auto-close"). CLAUDE.md 운영 기준도 "IDB transaction 내부에서는 Chrome storage를 await하지 않는다"고 명시한다.
+  - 재현 테스트: `chrome.storage.local.get/set/remove`가 실제 IPC처럼 macrotask(`setTimeout 0`) 뒤에 resolve되도록 mock했다.
+    - `updateRunningSession(새 id)` → 폴백 키 `assembly-subtitle-session-fallback:record:<id>`가 생성되고 위 경고가 기록됨
+    - 같은 id 두 번째 호출 → 폴백 키 없음, 경고 0
+    - 대조군 `saveSession(새 id)`(mutator에 await 없음) → 폴백 키 없음, 경고 0
+  - 따라서 원인은 mutator 안의 await로 특정된다.
+- **반증 검토 및 보호 장치:**
+  - 기존 테스트가 이를 놓친 이유가 있다. 모든 테스트의 `chrome.storage` mock이 `async` 함수로 즉시 반환해 microtask 안에서 끝나므로, `fake-indexeddb` 트랜잭션이 살아 있다.
+  - `tryIndexedDb`는 이 오류로 IDB 런타임을 비활성화하지 않는다(open 실패만 TTL disable). 그래서 영향은 해당 연산 1회로 한정된다.
+  - `writeFallbackWithMutator`가 `idbReadCompleted=true`로 호출되므로 `unreconciledFallback` 표식은 붙지 않는다.
+  - 실제 Chrome에서는 IDB auto-commit이 더 엄격하므로 같은 결과가 나올 것으로 보이지만, 실제 브라우저로 실행하지는 않았다.
+- **호출 관계 및 영향 범위:** `scheduleRunningPersist`/`persistRunningSnapshotForVisibilityChange` → SW `PERSIST_SESSION_RECORD`(status `running`) → `updateRunningSession` → `writeMutatedSessionRecord`. 수집 시작 후 첫 commit, 그리고 `rollOverRunningSessionSegment` 직후 새 세그먼트의 첫 autosave가 모두 해당한다. `isSessionDeleted`의 다른 호출자(종료 큐 경로)는 트랜잭션 밖이라 영향이 없다.
+- **권장 수정 방향:** tombstone 조회를 트랜잭션 밖으로 옮긴다. 예를 들어 `writeSessionRecordUnlocked`에 `preflight` 훅을 추가해, 트랜잭션을 열기 전에 `loadFallbackRecord`와 함께 세션 락 안에서 `isSessionDeleted(sessionId)`를 미리 읽고, mutator는 그 결과(boolean)만 동기적으로 사용하게 한다. 일반 원칙으로는 "mutator는 IDB 외 비동기 I/O를 하지 않는다"를 `SessionRecordMutator` 타입 주석과 CLAUDE.md에 못박는다.
+- **회귀 테스트:** macrotask로 resolve하는 `chrome.storage` mock에서 `updateRunningSession(새 id)` 실행 → 기대: IDB에 레코드 존재, 폴백 키 없음, `console.warn` 미호출. tombstone이 있는 id → 기대: `DELETED_SESSION_WRITE_ERROR`, IDB·폴백 모두 미생성.
 
-### [ISSUE-001] 단일 슬롯 소유권으로 인한 탭 간 삭제 가드 우회 + autosave 부활
+### [ISSUE-002] 회의(lineage) 삭제 가드가 persisted `running`을 확인하지 않아, heartbeat가 늦으면 수집 중인 회의를 삭제한다
 
-- **위치:** `src/content/runtime/capture-ownership.ts` (`claimCaptureOwnership`, `isLiveCaptureOwnershipForSession`), `src/content/app/runtime/orchestrator/runtime-core/ownership.ts` (8초 heartbeat), `src/storage/session-store/public-api/deletions.ts` (`throwIfLineageCapturing`, `hasLiveCaptureActivity`), `src/storage/session-store/mutations-internal.ts` (`writeSessionRecordUnlocked`), `src/history/app/hooks/useHistoryDetail.ts` (300~311행)
-- **우선순위:** High
-- **신뢰도:** Confirmed (코드 흐름 전 구간 확인. 실제 2탭 브라우저 재현은 미실시)
-- **문제:** 캡처 소유권이 브라우저당 단일 키(`assembly-subtitle-capture-owner`) 하나다. 탭 B가 수집을 시작하면 스냅샷의 `sessionId`가 탭 B 세션으로 덮어쓴다(`claimCaptureOwnership` 107~112행, 이전 값 병합 없이 교체). 이후 탭 A 세션에 대한 `isLiveCapturingSession(A)`는 `false`가 되어, history 삭제 가드(`captureInProgress`), `deleteSessionLineage`의 `throwIfLineageCapturing`, `deleteAllSessions`의 `hasLiveCaptureActivity`가 모두 탭 A를 "수집 중이 아님"으로 판단한다. 삭제된 뒤에도 탭 A의 autosave(`updateRunningSession` → `writeMutatedSessionRecord`, tombstone 검사 없음)가 같은 id로 다시 저장하여 삭제된 기록이 부활한다. 동일 id의 새 `updatedAt`이 tombstone보다 새로워 `isSessionDeleted`도 통과한다.
-- **발생 조건:** 2개 탭에서 서로 다른 세션 수집 + 나중에 소유권을 가져간 세션이 아닌 쪽의 lineage/전체 삭제. 또는 백그라운드 탭의 heartbeat가 20초(`CAPTURE_OWNERSHIP_STALE_MS`) 이상 지연(Chrome 백그라운드 타이머 쓰로틀)되어 단일 탭에서도 가드가 fail-open되는 경우.
-- **영향:** 사용자가 명시적으로 삭제한 기록이 수초~수분 내 다시 나타남. `deleteAllSessions`는 락 없이 전체를 비우므로 경합 시 부활이 더 잦음. 영구 유실은 없음.
-- **근거:** `claimCaptureOwnership`이 단일 `sessionId`를 덮어씀(전문 확인). 삭제 가드 3곳이 모두 동일 단일 키를 읽음(호출자 추적). 쓰기 경로(`writeSessionRecordUnlocked` 235~337행)에 tombstone 검사가 없음(전문 확인). heartbeat가 남의 소유권을 덮지 않는(138~141행) 비대칭 때문에 먼저 시작한 탭은 소유권을 영원히 되찾지 못함.
-- **반증 확인:** 단일 탭에서는 스냅샷 `sessionId`가 일치하여 가드가 동작함. `updateSessionContent`의 구조 편집 가드는 `liveByOwnership`을 확인하지만 entry 추가 autosave는 막지 못함. Web Locks는 탭 간 쓰기 직렬화만 할 뿐 삭제-수집 경합을 막지 못함. 어느 것도 다중 세션 조건을 막지 못함.
-- **호출/영향 범위:** `claimCaptureOwnershipForStart` ← `startCaptureUnlocked` ← 패널/팝업 수집 시작. `isLiveCapturingSession` ← `deletions.ts`(2곳) + `mutations.ts`(`updateSessionContent`) + history UI 가드. 영향 모듈: history 삭제 UX, 종료 큐(`clearQueuedExitPersistRecord`는 삭제 시 정리되나 부활 시 재생성), 세션 라이브러리 revision(부활 시 bump으로 새로고침 루프 가능).
-- **권장 수정 방향:** 소유권을 `record<ownerId, {sessionIds[], updatedAt}>` 형태로 다중 세션 추적하거나, 삭제 가드를 소유권이 아닌 persisted `status === "running"` + 활성 heartbeat의 합집합으로 판정. 쓰기 경로에 tombstone 검사를 추가하되 CLAUDE.md에 명시된 "백업 복원은 부활이 의도된 동작"과 구분하기 위해 `updateRunningSession`에만 `isSessionDeleted(id)` 검사를 넣고, 복원 경로(`importSessionRecords`, replay)는 현행 유지.
-- **필요한 회귀 테스트:** (a) 탭 A(세션 X)·탭 B(세션 Y) 순서로 claim 후 `isLiveCapturingSession(X) === true` 유지. (b) tombstone 존재 + autosave 재저장 시 `updateRunningSession` 거부. (c) 20초 stale 스냅샷에서 `deleteSessionLineage`가 persisted running 상태를 보고 차단.
+- **위치:** [deletions.ts:218-261](src/storage/session-store/public-api/deletions.ts#L218-L261) (`throwIfLineageCapturing`은 `isLiveCapturingSession`만 확인), [ownership.ts:14-31](src/content/app/runtime/orchestrator/runtime-core/ownership.ts#L14-L31) (8초 `setInterval` heartbeat), [capture-ownership.ts:236-277](src/content/runtime/capture-ownership.ts#L236-L277) (heartbeat read-modify-write), [SessionDetailPanel.tsx:268-282](src/history/app/sections/SessionDetailPanel.tsx#L268-L282) (삭제 버튼이 `captureInProgress`와 무관), [useHistoryLibrary.ts:222-262](src/history/app/hooks/useHistoryLibrary.ts#L222-L262)
+- **심각도 및 우선순위:** Medium / **P1**
+- **신뢰도:** Confirmed (가드 경로 재현). 다만 실제 Chrome에서 heartbeat가 20초를 넘는 빈도는 측정하지 않았다.
+- **문제 및 발생 조건:**
+  - 삭제 가드가 비대칭이다. `deleteAllSessions`는 소유권 스냅샷과 persisted `status === "running"`을 **둘 다** 확인한다. 구조 편집 가드([mutations.ts:313-326](src/storage/session-store/public-api/mutations.ts#L313-L326))도 `latest.status === "running" || liveByOwnership`을 본다. 그런데 `deleteSessionLineage`는 소유권 heartbeat(20초 fresh)**만** 본다. History의 단건·선택 삭제 버튼도 `captureInProgress`(running 표시)를 가드에 쓰지 않는다.
+  - 그래서 수집 탭의 heartbeat가 20초 넘게 갱신되지 않으면 수집 중인 회의 삭제가 통과한다. 가능한 원인은 두 가지다.
+    1. 소리 없는(음소거) 숨김 탭에서 Chrome의 intensive timer throttling이 interval을 분 단위로 정렬하는 경우. heartbeat는 `window.setInterval` 8초다.
+    2. 두 탭의 `claim`/`heartbeat`가 겹쳐 read-modify-write lost update로 상대 세션 항목이 최대 1 heartbeat 동안 사라지는 경우.
+- **실제 영향:**
+  - 사용자가 확인 대화상자를 거쳐 삭제한다. 결과는 다음과 같다.
+    - 이전 세그먼트들은 영구 삭제된다.
+    - 진행 중 세그먼트의 autosave는 `DELETED_SESSION_WRITE_ERROR`로 계속 거부되어 패널에 오류가 반복 표시된다.
+    - 수집을 종료하면 `saveSession`이 진행 중 세그먼트만 `stopped` 단독 기록으로 되살린다.
+  - CLAUDE.md가 약속한 "live capture가 있으면 삭제 거부"가 깨지고, 회의 일부만 남는 불일치가 생긴다.
+- **코드·테스트 근거:**
+  - 재현 테스트(같은 mock): 세그먼트 1(`saved`)과 세그먼트 2(`running`, `updateRunningSession`)를 같은 lineage로 저장하고, 소유권 스냅샷을 30초 전으로 설정했다.
+    - `deleteSessionLineage` → 오류 없음, 남은 세그먼트 0
+    - 이어서 `updateRunningSession(seg2)` → `"삭제된 기록에는 수집 내용을 다시 저장할 수 없습니다."`
+    - `saveSession(seg2, stopped)` → lineage 조회 결과 `["lin_seg2:stopped"]`(세그먼트 1 없음)
+  - 기존 테스트 `session-delete-guards.test.ts`의 "allows lineage deletion once the ownership snapshot is stale"는 `saved` 기록만 쓰므로 이 조합을 다루지 않는다.
+- **반증 검토 및 보호 장치:**
+  - 단일 탭, 보이는 탭, 소리가 나는 탭에서는 heartbeat가 8초마다 갱신되어 가드가 동작한다.
+  - Web Locks는 쓰기 직렬화만 보장할 뿐 이 판정에는 관여하지 않는다.
+  - tombstone은 autosave 부활을 막지만, 이미 삭제된 이전 세그먼트를 보호하지는 못한다.
+  - 수집 종료 시 부활은 CLAUDE.md상 "명시적 저장은 허용"이라는 의도된 정책이지만, 그 결과 lineage가 일부만 남는다.
+- **호출 관계 및 영향 범위:** History `handleDelete`/`handleDeleteChecked` → `deleteSessionLineage` → `throwIfLineageCapturing` → `isLiveCapturingSession` → `readCaptureOwnership`. 영향을 받는 것은 lineage 단위 삭제(단건·선택)이며, 전체 삭제는 해당하지 않는다.
+- **권장 수정 방향:**
+  1. `throwIfLineageCapturing`에 persisted `status === "running"` 검사를 추가한다. 이때 ISSUE-003의 고아 running 때문에 영구 차단되지 않도록, `updatedAt`이 최근(예: autosave 간격 × N 또는 수 분 이내)인지도 함께 보거나 고아 정리 경로를 같이 도입한다.
+  2. History 삭제 버튼과 선택 삭제 대상에서 running 상태의 lineage를 비활성화하고 안내한다.
+  3. 소유권 쓰기를 page-origin Web Lock으로 감싸 lost update를 막는다. 소유권 기록자는 같은 사이트 origin의 content script뿐이다.
+- **회귀 테스트:** (a) 세그먼트 1 `saved` + 세그먼트 2 `running`(최근 `updatedAt`) + 30초 전 소유권 → `deleteSessionLineage`가 `LIVE_CAPTURE_LINEAGE_DELETE_ERROR`로 거부되고 두 세그먼트가 모두 보존. (b) 같은 조건에서 `running`의 `updatedAt`이 오래된 고아 → ISSUE-003의 정책대로(정리 후 삭제 허용 또는 명시 안내). (c) 탭 A heartbeat와 탭 B claim을 교차 실행 → 양쪽 세션 항목이 보존.
 
-### [ISSUE-002] Offscreen Blob 요청 무타임아웃으로 대용량 내보내기가 무응답 상태에 빠질 수 있음
+### [ISSUE-003] 비정상 종료로 남은 `running` 기록이 브라우저를 재시작할 때까지 전체 삭제·구조 편집을 막는다
 
-- **위치:** `src/background/service-worker.ts` (`ensureOffscreenDocument`, `requestBlobUrl`, `sendOffscreenMessage`), `src/background/service-worker-commands.ts` (`downloadExportWithFallback` 77~138행)
-- **우선순위:** Medium
-- **신뢰도:** Likely (타임아웃 부재는 코드로 확정, hang 유발 조건은 좁음)
-- **문제:** `requestBlobUrl → sendOffscreenMessage(chrome.runtime.sendMessage 콜백)` 체인에 타임아웃이 전혀 없다. offscreen 문서가 로드되었으나 응답하지 않는 상태(스크립트 import 도중 hang, SW 재시작 직후 일시적 무응답)에서는 promise가 영원히 pending되고, 내보내기 버튼은 에러 없이 멈춘 것처럼 보인다. `downloadExportWithFallback`의 catch 기반 폴백(data URL ≤2MB)은 reject될 때만 동작하므로 hang에는 소용없다.
-- **발생 조건:** 대용량 세션 내보내기 중 offscreen 문서 비정상 상태. 정상 상태에서는 발생하지 않음.
-- **영향:** 내보내기 실패가 사용자에게 전달되지 않음. 데이터 손상은 없음(원본 세션은 그대로). 재시도하면 대개 성공.
-- **근거:** `sendOffscreenMessage`·`downloadByUrl`의 `callbackPromise`에 타이머 없음(전문 확인). offscreen 핸들러는 정상 시 항상 응답하므로 hang 조건은 문서 로드 실패 타이밍으로 한정.
-- **반증 확인:** `ensureOffscreenDocument`의 `getContexts` 검사와 `already exists` 허용, offscreen 핸들러의 try/catch 응답 보장은 확인했으나, 응답 자체가 오지 않는 경우를 구제하지 못함. `DATA_URL_FALLBACK_MAX_BYTES` 상한은 대용량에서 폴백을 막으므로 이 경로의 유일한 탈출구가 없음.
-- **호출/영향 범위:** `downloadExport` ← `DOWNLOAD_REQUEST`·`DOWNLOAD_SESSION_EXPORT`·`DOWNLOAD_SESSION_LINEAGE_EXPORT` ← 패널/history 내보내기. 영향은 내보내기 UX에 국한.
-- **권장 수정 방향:** `sendOffscreenMessage`에 10~15초 타임아웃 + 타임아웃 시 offscreen 문서 재생성 1회 후 재시도, 그래도 실패하면 명시적 오류(`"내보내기 준비 시간이 초과되었습니다. 다시 시도하세요"`) 반환.
-- **필요한 회귀 테스트:** (a) offscreen 무응답 stub에서 내보내기가 타임아웃 후 규정 오류로 종료. (b) 2MB 초과 본문 + Blob 실패 시 규정 오류 메시지(현재 동작 유지). (c) 타임아웃 후 재시도 성공 시 Blob URL revoke 확인.
+- **위치:** [service-worker.ts:539-545](src/background/service-worker.ts#L539-L545) (`closeRunningSessionsOnStartup`은 `onStartup`/`onInstalled`에서만 실행), [deletions.ts:263-301](src/storage/session-store/public-api/deletions.ts#L263-L301) (`hasLiveCaptureActivity`가 persisted `running`을 수집 중으로 판정), [mutations.ts:313-326](src/storage/session-store/public-api/mutations.ts#L313-L326), [useHistoryDetail.ts:139-142](src/history/app/hooks/useHistoryDetail.ts#L139-L142), [persistence.ts:72-106](src/content/app/runtime/orchestrator/runtime-core/persistence.ts#L72-L106)
+- **심각도 및 우선순위:** Medium / P2
+- **신뢰도:** Likely. 차단 동작은 재현했고, 고아 `running`이 생기는 계기(렌더러 크래시 등)는 실제로 재현하지 않았다.
+- **문제 및 발생 조건:** 수집 중 autosave로 `running` 기록이 저장된 뒤, 정상 종료 저장이 이뤄지지 않으면 그 기록은 다음 브라우저 시작이나 확장 설치·업데이트까지 `running`으로 남는다. 해당하는 경우는 다음과 같다.
+  - 탭 렌더러 크래시처럼 `pagehide`가 오지 않는 종료
+  - 종료 저장 실패(`persistStoppedSession` 실패 → 종료 큐에만 적재되고, replay는 startup에서만 실행됨). ISSUE-004 조건도 여기에 포함된다.
+  - 실패한 종료 세션을 "버리고 계속"으로 폐기한 경우
+- **실제 영향:**
+  - 그동안 `deleteAllSessions`는 "수집 중인 세션이 있어 전체 삭제를 할 수 없습니다"로 계속 실패한다. 실제로는 수집 중인 탭이 없으므로 안내가 사실과 다르다.
+  - 해당 기록의 자막 삭제·병합·분할이 거부되고, History에는 수집 중으로 표시된다.
+  - 앱 안에서 이 상태를 해소할 방법이 없고, 사용자는 브라우저 재시작이 해결책이라는 것을 알 길이 없다. 데이터 손실은 없다.
+- **코드·테스트 근거:**
+  - 재현: `updateRunningSession`으로 `running` 기록만 남기고 소유권 스냅샷은 두지 않음 → `deleteAllSessions`가 `LIVE_CAPTURE_DELETE_ALL_ERROR` 발생.
+  - SW에서 `closeRunningSessionsOnStartup`을 호출하는 곳은 `runStartupSessionCleanup`뿐이고, 그 트리거는 `onStartup`/`onInstalled`뿐이다(CodeGraph 호출 관계와 직접 열람으로 확인).
+- **반증 검토 및 보호 장치:**
+  - 정상 탭 닫기는 `pagehide` → 종료 큐 적재 + SW 저장으로 `stopped`가 되므로 해당하지 않는다.
+  - 브라우저 전체 종료는 다음 `onStartup`에서 정리된다.
+  - 확장 업데이트·재로드는 `onInstalled`에서 정리된다.
+  - 기존 테스트 "refuses delete-all while a persisted running session exists"는 이 차단을 **의도된 동작**으로 고정한다. 따라서 문제는 차단 자체가 아니라 고아 판별·해소 경로가 없다는 점이다.
+- **호출 관계 및 영향 범위:** `hasLiveCaptureActivity` ← `deleteAllSessions` ← History 전체 삭제. `updateSessionContent`의 구조 편집 가드 ← History entry 삭제·병합·분할. ISSUE-002를 고치면서 lineage 삭제에도 persisted `running` 검사를 넣으면, 이 문제가 lineage 삭제로도 번진다. **두 이슈는 반드시 함께 고쳐야 한다.**
+- **권장 수정 방향:** `running`인데 활성 소유권 항목이 없고 `updatedAt`이 일정 시간(예: 5분 또는 autosave 간격 × 여러 배) 이상 지난 기록을 "고아"로 판정한다. 고아는 다음 중 한 방식으로 처리한다.
+  1. History 진입 시나 삭제 시도 시 SW가 `stopRunningRecord`로 닫는다. 기존 `closeRunningSessionsOnStartup`의 세션별 로직을 재사용하되 세션 락을 거친다.
+  2. History에 "수집 종료로 표시" 액션을 제공한다.
+  - 이때 종료 큐 replay도 startup 외 시점(예: SW wake 후 첫 History 연결)에 1회 시도하도록 검토한다.
+- **회귀 테스트:** (a) `running` 기록 + 소유권 없음 + `updatedAt` 10분 전 → 정리 후 `deleteAllSessions` 성공, 기록은 `saved`로 보존되거나 삭제됨(정책에 따라). (b) `running` + `updatedAt` 10초 전 + 소유권 없음 → 여전히 차단(throttled 탭 보호). (c) 고아 정리와 동시에 도착한 `updateRunningSession` → 같은 세션 락 안에서 직렬화되어 최신 entries가 보존됨.
 
-### [ISSUE-003] `deleteAllSessions`의 fail-open 판정 + 무락 전체 삭제와 autosave 경합
+### [ISSUE-004] 사용자 지정 분할 임계값에 상한이 없어, SW 저장 상한을 넘는 세그먼트는 모든 저장이 거부된다
 
-- **위치:** `src/storage/session-store/public-api/deletions.ts` (`hasLiveCaptureActivity` 263~297행, `deleteAllSessions` 299~356행)
-- **우선순위:** Medium
-- **신뢰도:** Likely (경합 윈도우는 좁으나 구조적으로 열려 있음)
-- **문제:** 두 가지가 겹친다. (1) `hasLiveCaptureActivity`는 저장소 조회 실패를 모두 catch 후 `false`로 무시하므로, IDB·fallback 조회가 동시에 실패하면 수집 중에도 전체 삭제를 허용한다(fail-open). (2) 전체 삭제는 세션별 락을 잡지 않고 `clear()`하므로, 삭제 직후 살아있는 탭의 autosave(`updateRunningSession`)가 동일 id를 다시 쓴다. ISSUE-001의 소유권 stale 조건과 결합되면 단일 백그라운드 탭에서도 발생한다.
-- **발생 조건:** 저장소 일시 장애 + 수집 중 전체 삭제, 또는 heartbeat stale(20초+) 탭의 수집 중 전체 삭제.
-- **영향:** 삭제된 세션 일부 부활. 영구 유실 없음.
-- **근거:** catch 후 주석 "소유권 조회 실패는 삭제 차단 사유가 아니다"·"저장소 조회 실패는 삭제 차단 사유가 아니다"(전문 확인). `deleteAllSessions` 내 `enqueueSessionWrite` 부재(전문 확인).
-- **반증 확인:** 정상 상태에서는 소유권 스냅샷(8초 heartbeat)과 persisted `running` 상태 이중 검사로 차단됨. `deleteSessionLineage`의 3회 재조회 루프는 lineage 경로에만 있고 전체 삭제에는 없음.
-- **호출/영향 범위:** history 전체 삭제 UI ← `deleteAllSessions`. 경합 상대는 모든 `updateRunningSession` 호출자(autosave, SW persist).
-- **권장 수정 방향:** 전체 삭제 시작 시 `assembly-fallback-library-write` + 전역 삭제 마커를 잡고, 삭제 완료 후 마커 해제 전까지의 autosave를 해당 탭이 감지하면 "삭제 후 새로 수집된 내용"으로 신규 세션 분기. 또는 삭제 범위를 시작한 시점의 id 집합으로 고정하고 완료 후 잔여 running을 보고.
-- **필요한 회귀 테스트:** (a) 저장소 조회 실패 주입 시 전체 삭제가 차단 또는 명시 경고. (b) 삭제-autosave 동시 실행 시 부활 없음(신규 분기 또는 차단 중 하나).
+- **위치:** [settings-store.ts:85-150](src/storage/settings-store.ts#L85-L150) (`sanitizeInteger`·`resolveSegmentThresholds`에 최소값만 있음), [settings-helpers.ts:217-238](src/options/app/settings-helpers.ts#L217-L238) (`getFieldMin`만 있고 max 없음), [service-worker-commands.ts:47-99](src/background/service-worker-commands.ts#L47-L99) (`PERSIST_SESSION_RECORD_MAX_ENTRIES = 50_000`, `MAX_BYTES = 8 MiB`), [service-worker-commands.ts:314-320](src/background/service-worker-commands.ts#L314-L320)
+- **심각도 및 우선순위:** Low / P3
+- **신뢰도:** Likely (코드 경로 확인, 대용량 실측은 하지 않음)
+- **문제 및 발생 조건:** 분할 프리셋 `custom`에서 `maxEntriesPerSegment`, `maxCharsPerSegment`, `maxSegmentDurationMinutes`를 아주 크게 설정할 수 있다. 이 경우 한 세그먼트의 직렬화 크기가 8 MiB나 5만 entry를 넘을 수 있다. 그러면 SW 경계 검증 `isValidPersistSessionRecordPayload`가 autosave, "지금 저장", 분할 저장, 종료 저장을 모두 `세션 저장 페이로드가 올바르지 않습니다.`로 거부한다. 기본(`balanced`: 2,000문장·12만 자)과 최대 프리셋(`capacity`: 4,000문장·24만 자)으로는 도달하지 않는다.
+- **실제 영향:** 수집은 계속되지만 저장은 계속 실패한다. 종료 시 종료 큐(content script에서 `chrome.storage.local`에 직접 적재, 크기 검사 없음)에만 남고, 다음 브라우저 시작 때 replay(`saveSession`을 직접 호출해 상한 미적용)로 복구된다. 그전까지는 ISSUE-003의 고아 `running` 상태가 된다. 종료 큐 적재마저 실패하면 탭 메모리에만 남는다.
+- **코드·테스트 근거:** `sanitizeInteger(value, fallback, minimum)`에는 상한 인자가 없다. Options UI도 `getFieldMin`만 쓴다. SW 상한은 메시지 경계 방어용으로 별도 정의되어 있다. 설정 상한과 저장 상한을 연결하는 테스트는 없다.
+- **반증 검토 및 보호 장치:** 사용자가 극단적인 값을 직접 입력해야 한다. 데이터는 종료 큐와 startup replay로 결국 복구된다.
+- **호출 관계 및 영향 범위:** Options `handleSave` → `saveSettings` → content `resolveRuntimeSessionSegmentationThresholds` → 분할하지 않음 → 세그먼트가 커짐 → `persistSessionRecord` → SW 거부.
+- **권장 수정 방향:** 세 필드에 상한을 둔다(예: 문장 2만, 글자 100만 이하). SW 8 MiB/5만 상한보다 충분히 아래로 잡고, sanitize와 UI `max`, inline error에 같은 값을 쓴다. 또는 분할 판정에 "직렬화 예상 크기 ≥ 상한의 N%"를 추가 사유로 넣는다.
+- **회귀 테스트:** (a) `maxEntriesPerSegment: 1_000_000` 저장 → sanitize 결과가 상한으로 제한되거나 Options가 저장을 막음. (b) 상한 직전 크기의 running 세그먼트 → 분할이 먼저 일어나 SW 거부 없음.
+
+### [ISSUE-005] `deleteAllSessions`가 범위 고정 이후 생긴 기록까지 지운다 (주석·사후 검증과 불일치)
+
+- **위치:** [deletions.ts:299-417](src/storage/session-store/public-api/deletions.ts#L299-L417) (304–305행 주석, 326–337행 `sessionStore.clear()`/`chunkStore.clear()`, 350행 `clearFallbackRecords`), [fallback/storage.ts:529-547](src/storage/session-store/fallback/storage.ts#L529-L547)
+- **심각도 및 우선순위:** Low / P3
+- **신뢰도:** Likely (경합 창이 좁고 인터리빙 재현은 하지 않음)
+- **문제 및 발생 조건:** 주석은 "삭제 범위를 시작 시점의 id 집합으로 고정한다. 삭제 중 새로 생긴 기록은 건드리지 않고"라고 하지만, 실제 구현은 IDB 두 store를 `clear()`하고 폴백 키도 전부 제거한다. `hasLiveCaptureActivity` 통과 후 `clear()` 사이에 생긴 기록(다른 탭의 수집 시작 직후 첫 autosave, 다른 탭의 종료 저장, 동시 import)은 tombstone 없이 삭제된다. 사후 검증은 "남은 기록"만 보므로 이 삭제를 감지하지 못한다.
+- **실제 영향:**
+  - 새 running 기록은 tombstone이 없으므로 다음 autosave가 다시 만든다(자가 복구).
+  - 같은 찰나에 저장된 **종료 기록**은 삭제 확인 화면(총 건수 + 미리보기)에 포함되지 않았는데도 영구 삭제된다.
+  - 다른 탭에 수집 중 세션이 있었다면 `hasLiveCaptureActivity`가 대부분 먼저 차단하므로 발생 창은 짧다.
+- **코드·테스트 근거:** 전문을 확인했다. `targetIds`는 tombstone과 사후 검증에만 쓰이고 삭제 범위에는 쓰이지 않는다.
+- **반증 검토 및 보호 장치:** 소유권과 persisted running 가드가 대부분의 경합을 막는다. 전체 삭제는 사용자가 확인한 파괴 동작이다.
+- **호출 관계 및 영향 범위:** History 전체 삭제 → `deleteAllSessions`. 경합 상대는 모든 `writeMutatedSessionRecord` 호출자다.
+- **권장 수정 방향:** 주석대로 동작하게 하려면 `targetIds`를 세션 락을 거쳐 id별로 삭제한다(`deleteSession` 재사용, 비용 증가 감수). 현재의 `clear()` 동작을 유지한다면 주석과 CLAUDE.md를 "시작 이후 생긴 기록도 삭제될 수 있음"으로 고치고, 확인 화면의 건수와 실제 삭제 건수를 비교해 다르면 결과 메시지로 알린다.
+- **회귀 테스트:** `deleteAllSessions` 실행 중 `listIndexedDbSessionIds` 직후 훅에서 `saveSession(new_stopped)` 주입 → 기대: (선택한 정책에 따라) `new_stopped` 보존, 또는 결과에 "예상보다 1건 더 삭제" 보고.
 
 ## 5. Potential Functional Gaps
 
-- **Likely Gap — 파일명末尾 마침표·제어문자 미제거:** `sanitizeFilenameBasename`은 `\/:*?"<>|`만 제거한다. 위원회명(`document.title` 유래)이 줄바꿈·탭·末尾 마침표로 끝나면 Chrome이 파일명을 변형하거나 다운로드를 거부할 수 있다. 영향은 내보내기 실패 1회에 그치며 재시도·개명으로 회피 가능.
-- **Likely Gap — SW 왕복 무타임아웃:** `sendRuntimeMessage`는 재시도(2회·80ms backoff)는 있으나 전체 타임아웃이 없다. startup replay 대량 처리 중 `PERSIST_SESSION_RECORD` 응답이 장시간 지연되면 중지 플로우가 멈춘 것처럼 보인다. 추정 빈도는 낮음.
-- **추정 — 영구 실패 종료 큐의 무한 재시도:** `replayQueuedExitPersistRecords`는 실패 항목을 매 startup마다 재시도하고 dead-letter·백오프가 없다. IDB 영구 장애 시 fallback 경로가 성공하므로 실제로 무한 루프에 빠질 조건은 좁다.
-- **추정 — 전체 저장소 `get(null)` 스캔 비용:** `listQueuedExitPersistRecords`·`clearFallbackRecords`가 `chrome.storage.local.get(null)` 전체 스캔을 한다. 세션 수백 개 규모에서 startup·전체삭제가 느려질 수 있으나 기능 오류는 아니다.
-- **Confirmed Gap — 다중 탭 소유권 경고의 단일 세션 표시:** history는 `liveCaptureSessionId` 하나만 추적하므로(§4 ISSUE-001과 동근), 두 번째 이후 수집 탭의 세션은 "수집 중" 표시·가드에서 누락된다. `deleteSessionLineage`의 out-of-scope 세션은 보호받지 못한다.
+**확인된 공백**
+
+- **고아 `running` 정리 경로 부재:** ISSUE-003 참조. 종료 큐 replay와 running 정리가 모두 startup·install 시점에만 실행된다.
+- **History의 running lineage 삭제 버튼 활성:** 단건·선택 삭제 모두 `captureInProgress`와 무관하게 활성이다(ISSUE-002). 반면 entry 구조 편집 버튼은 비활성화된다.
+
+**가능성 높은 공백 (Likely)**
+
+- **타임아웃 이후 생성된 Blob URL 미회수:** `withTimeout`은 대기만 끊을 뿐 offscreen 요청은 취소하지 않는다. 15초 뒤에 생성된 Blob URL은 아무도 revoke하지 않아, offscreen 문서가 살아 있는 동안 메모리에 남는다. 타임아웃이 드물어 영향이 작다. 수정 방향: 요청에 id를 붙이고, 타임아웃된 id의 늦은 응답을 받으면 즉시 revoke한다.
+- **소유권 스냅샷의 탭 간 lost update:** ISSUE-002의 두 번째 트리거다. 단독으로는 최대 1 heartbeat(8초, 쓰로틀 시 더 길게) 동안의 일시적 판정 누락이다.
+
+**검증 필요 가설 (Speculative)**
+
+- **cross-origin iframe 자막 전달:** `forwardFrameEvent`는 `targetOrigin`을 하위 프레임 자신의 origin으로 고정한다. 하위 프레임과 top의 origin이 다르면 전달이 조용히 버려진다. 2026-09-17·10-22 실측 기준으로 자막 DOM은 top 문서에 있으므로 현재 결함은 아니다. 사이트 구조가 바뀌면 진단에 "프레임 전달 실패"가 드러나는지 확인이 필요하다.
+- **장시간 수집의 렌더러 메모리:** 고아 `running`의 주된 원인으로 렌더러 크래시를 가정했지만, 장시간 실중계에서 실제 발생 빈도는 측정하지 않았다.
 
 ## 6. Documentation Mismatches
 
-확인한 범위(버전 표기, 권한표, 저장·삭제·백업·복원 의미론, 락 순서, tombstone 의도 동작)에서는 README/CLAUDE.md와 실제 구현의 불일치를 발견하지 못했다.
+| 문서 / 위치                                                                                                                          | 문서 내용                                               | 실제 코드                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| CLAUDE.md §8 ("`deleteSessionLineage`·`deleteAllSessions` 는 live capture(소유권 heartbeat 또는 persisted `running`)가 있으면 거부") | 두 경로 모두 heartbeat 또는 persisted running이면 거부  | `deleteSessionLineage`는 heartbeat만 확인 (ISSUE-002)                                   |
+| CLAUDE.md 운영 기준 ("IDB transaction 내부에서는 Chrome storage를 await하지 않는다")                                                 | 불변식                                                  | `updateRunningSession` mutator가 트랜잭션 안에서 `isSessionDeleted`를 await (ISSUE-001) |
+| `deletions.ts` 304–305행 주석                                                                                                        | "삭제 중 새로 생긴 기록은 건드리지 않고"                | `clear()`로 전부 삭제 (ISSUE-005)                                                       |
+| README "알려진 제한" 225행                                                                                                           | "우회 삭제된 경우에도 해당 탭의 자동 저장은 거부됩니다" | 맞지만, 수집 종료 시 `saveSession`이 진행 중 세그먼트를 다시 저장한다는 점이 빠져 있음  |
+| `capture-ownership.ts` 1–4행 파일 주석                                                                                               | "강제 차단이 아니라 경고 notice 용도"                   | 1.0.18부터 lineage·전체 삭제와 구조 편집 가드의 판정 근거로 쓰임                        |
+| README 23행·CLAUDE.md 링크                                                                                                           | 1.0.18 감사 근거로 `PROJECT_AUDIT.md`를 가리킴          | 이 문서로 교체됨. 1.0.18 근거 본문은 `git show c0d608f:PROJECT_AUDIT.md`                |
 
-- 버전: README·`manifest.json`·`package.json` 모두 1.0.17
-- CLAUDE.md §7.2의 "IDB 트랜잭션 안에서 Chrome storage를 await하지 않는다" → `writeSessionRecordUnlocked`가 트랜잭션 전에 fallback을 읽음. 일치
-- CLAUDE.md §8의 락 순서 `lineage → session → fallback`, "백업 복원의 부활은 의도된 동작" → 코드와 일치
-- README의 "여러 탭 동시 수집 시 기록이 둘로 나뉠 수 있음" → 세션 id가 탭별(`createResetSessionState`)로 분리되므로 기술적으로 정확
-- 단, README의 다중 탭 안내가 "기록 분리"만 언급하고 **삭제 가드가 다른 탭 세션에는 동작하지 않는 점**은 언급하지 않는다. ISSUE-001 수정 시 문서도 함께 갱신할 것.
+버전(`package.json`·`manifest.json`·README 모두 1.0.18)과 Node 26/Vitest 5 툴체인 표기는 일치한다.
 
 ## 7. Recommended Fix Plan
 
-### Phase 1 — Immediate
-
-1. ISSUE-001: 소유권 다중 세션 추적 + `updateRunningSession`의 tombstone 검사 + 삭제 가드 보완. 영향이 삭제 UX·저장소 전반이므로 가장 먼저.
-2. ISSUE-003: `deleteAllSessions` 경합 해소 (삭제 범위 고정 또는 삭제 마커). ISSUE-001과 같은 PR에서 처리 권장.
-
-### Phase 2 — Stability
-
-3. ISSUE-002: offscreen/SW 왕복 타임아웃 + 사용자 facing 오류 메시지.
-4. 파일명 sanitize 강화 (末尾 마침표·공백, 제어문자 제거) — `sanitizeFilenameBasename` 1곳 수정으로 해결.
-5. 종료 큐 dead-letter(예: 3회 실패 시 진단에 고정하고 재시도 중단).
-
-### Phase 3 — Structural
-
-6. history `liveCaptureSessionId` 단일 추적 → 다중 세션 집합으로 확장 (`useHistoryDetail`).
-7. `listQueuedExitPersistRecords`·`clearFallbackRecords`의 전체 스캔을 인덱스 기반으로 축소.
-8. 종료 큐·tombstone·ownership의 교차 조건을 명시한 상태 전이 다이어그램을 CLAUDE.md에 추가 (지식 소실 방지).
-
-실제 코드는 수정하지 않는다.
+| 단계                      | 항목                                                                                                                             | 의존 관계                              | 예상 난이도   |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------- |
+| **Phase 1 — 즉시 수정**   | ISSUE-001: tombstone 조회를 트랜잭션 전 preflight로 이동하고, macrotask storage mock 회귀 테스트 추가                            | 없음                                   | 낮음 (반나절) |
+|                           | ISSUE-002 + ISSUE-003 (함께): lineage 가드에 "최근 `running`" 판정 추가, 고아 `running` 판정·정리 경로, History 삭제 버튼 gating | 두 이슈를 같은 PR에서 처리             | 중간 (1–2일)  |
+| **Phase 2 — 안정성 개선** | ISSUE-004: 분할 임계값 상한 (sanitize·UI·테스트)                                                                                 | 없음                                   | 낮음          |
+|                           | ISSUE-005: id별 삭제로 전환하거나 주석·결과 메시지 정정                                                                          | ISSUE-002/003 이후 (가드 정책 확정 뒤) | 낮음–중간     |
+|                           | 타임아웃 후 Blob URL 늦은 응답 revoke                                                                                            | 없음                                   | 낮음          |
+| **Phase 3 — 구조 개선**   | 소유권 스냅샷 쓰기를 page-origin Web Lock으로 직렬화                                                                             | ISSUE-002 이후                         | 중간          |
+|                           | `SessionRecordMutator` 계약("IDB 외 비동기 I/O 금지")을 타입 주석·린트 규칙·CLAUDE.md에 명시                                     | ISSUE-001 이후                         | 낮음          |
+|                           | 종료 큐 replay·고아 정리를 startup 외 안전한 시점(첫 History 연결 등)에도 실행                                                   | ISSUE-003 이후                         | 중간          |
 
 ## 8. Test Recommendations
 
-- **Unit — 다중 세션 소유권:** 탭 A(X)·탭 B(Y) 순서 claim 후 `isLiveCaptureOwnershipForSession(snapshot, X) === true` 유지. 입력: 두 claim + `now` 고정. 기대: 둘 다 live.
-- **Unit — tombstone 쓰기 거부:** `markSessionDeleted(X)` 후 `updateRunningSession(X 레코드)` 호출 시 거부 오류. 기대: `SessionStoreMutationError` 또는 규정 메시지. 단, `saveSession`·import·replay 경로는 부활 허용(의도된 동작)임을 별도 테스트로 고정.
-- **Integration — 삭제-autosave 경합:** `deleteSessionLineage(X)`와 `updateRunningSession(X)`를 `Promise.all`로 동시 실행. 기대: 삭제 성공 시 X 부재, 또는 삭제 차단 오류 중 하나 (부활 금지).
-- **Integration — 종료 큐 replay 순서:** 오래된 stopped 큐 + 최신 running persisted 상태에서 replay. 기대: `skippedCount 1`, 기존 running 유지, 큐 정리.
-- **End-to-End — 내보내기 타임아웃:** offscreen 무응답 stub + 5MB 세션 내보내기. 기대: 타임아웃 내 규정 오류 반환, 원본 세션 무결성.
-- **Concurrency — heartbeat stale:** `updatedAt`을 21초 전으로 고정한 스냅샷에서 `deleteAllSessions` 시도. 기대: persisted running 존재 시 차단.
-- **Regression — 파일명:** 위원회명 `"제1소위.\n"` 입력 시 `buildExportFilename` 결과가 `..`·개행 없이 유효. 기대: `"..._.txt"` 형태가 아닌 정제된 basename.
-- **Platform-specific:** Windows에서末尾 마침표·예약어(`CON`, `PRN`, `AUX`, `NUL`)가 포함된 위원회명의 내보내기. 기대: 실패 없이 정제된 파일명.
-
-단순 "테스트 추가"가 아니라 위 입력·기대 결과를 그대로 테스트로 옮길 수 있다.
+- **테스트 인프라 (가장 중요):** 현재 모든 `chrome.storage` mock은 microtask 안에서 즉시 resolve한다. 그래서 "IDB 트랜잭션 중 외부 await" 같은 auto-commit 결함을 **구조적으로 검출할 수 없다**. ISSUE-001이 705개 테스트를 통과한 이유가 이것이다. macrotask 지연 mock을 공용 fixture로 만들고, 최소한 `session-store*.test.ts`와 `session-delete-guards.test.ts`를 그 위에서도 실행한다.
+- **단위:**
+  - `updateRunningSession(새 id)` → IDB 저장, 폴백 키 없음 (ISSUE-001)
+  - `sanitizeSettings({segmentPreset:"custom", maxEntriesPerSegment:1e6})` → 상한 적용 (ISSUE-004)
+- **통합:**
+  - lineage(`saved` + `running` 최근) + stale 소유권 → `deleteSessionLineage` 거부, 세그먼트 보존 (ISSUE-002)
+  - 고아 `running`(소유권 없음, 10분 경과) → 정리 후 전체 삭제 가능 / 최근 `running` → 차단 유지 (ISSUE-003)
+- **동시성:**
+  - `deleteAllSessions`의 id 목록 조회 직후 `saveSession` 주입 → 정책대로 보존 또는 결과 보고 (ISSUE-005)
+  - 두 탭의 `claimCaptureOwnership`와 `heartbeatCaptureOwnership`를 교차 실행 → 양쪽 세션 항목 보존
+- **E2E (실제 Chromium):**
+  - 수집 탭을 음소거·숨김 상태로 6분 이상 둔 뒤 소유권 `updatedAt` 간격 측정 → ISSUE-002 트리거 빈도 확인
+  - `chrome://crash`로 수집 탭 렌더러를 크래시시킨 뒤 History 전체 삭제 → ISSUE-003 재현
+- **플랫폼별:** 이번에는 Windows에서만 실행했다. CI matrix(Windows·Linux·macOS)에서 위 통합 테스트가 TZ=UTC/Asia/Seoul 모두 통과하는지 확인한다.
+- **불안정 테스트:** 이번 실행에서 flaky 테스트는 관찰하지 않았다(1회 실행). E2E 스모크는 실행하지 않아 안정성을 평가하지 못했다.
 
 ## 9. Final Assessment
 
-- **Functional Correctness:** Acceptable — 단일 탭 핵심 흐름(수집→커밋→저장→내보내기→복구)은 견고. 다중 탭 삭제 시나리오에서만 무결성 결함.
-- **Runtime Stability:** Good — 폴백 계층(IDB→storage→메모리), Web Locks 직렬화, 종료 큐 replay, SW 재시작 대응이 갖춰져 있음. 무타임아웃 2곳이 유일한 hang 리스크.
-- **Data Integrity:** Needs Work — 영구 유실은 없으나 삭제 후 부활(ISSUE-001/003)이 사용자 의도를 깨뜨림. tombstone이 쓰기 경로에서 강제되지 않는 것이 근본 원인.
-- **Error Resilience:** Good — 경계 검증(`isValidPersistSessionRecordPayload`, 8MB/2MB 상한), 외부 발신자 거부, 실패 진단(`lastQueueWriteError` 등 phase별 기록)이 충실.
-- **Cross-platform Robustness:** Acceptable — CSV BOM·UTF-8 처리 양호. 파일명末尾 마침표·제어문자, Windows 예약어 미대응이 남음.
-- **Test Confidence:** Good — 97파일·692테스트 전부 통과, 타입체크·린트 통과. 다중 탭 소유권·삭제 경합에 대한 테스트만 비어 있음.
+| 항목          | 평가                    | 근거                                                                                                                               |
+| ------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 기능 정확성   | Good                    | 수집·분할·종료·내보내기 주 경로에서 결함을 찾지 못함. 분할 중 commit 경합은 토큰 재롤오버로 안전함을 확인                          |
+| 런타임 안정성 | Acceptable              | 폴백 계층, 타임아웃, dead-letter가 갖춰져 있음. ISSUE-001은 매 세션 불필요한 폴백 우회와 경고를 발생시킴                           |
+| 데이터 무결성 | Acceptable (Needs Work) | 구조 손상 경로는 없음. 다만 삭제 가드 비대칭(ISSUE-002) 때문에 수집 중인 회의가 일부만 남는 상태가 생길 수 있음                    |
+| 오류 복구     | Acceptable              | 종료 큐와 replay는 견고하지만 startup에서만 실행되어, 고아 `running`이 세션 내내 남음(ISSUE-003)                                   |
+| 호환성        | Acceptable              | Windows 단위 테스트 통과. macOS·Linux와 실제 Chrome 쓰로틀링·크래시 시나리오는 미확인                                              |
+| 테스트 신뢰도 | Acceptable              | 705개 통과, 정적 검사 통과. 단, 즉시 resolve하는 storage mock이 IDB 트랜잭션 수명 결함을 가림. coverage·E2E는 이번에 실행하지 않음 |
 
-**실제로 먼저 수정할 문제 3개:**
+**가장 먼저 고칠 문제 3개**
 
-1. 단일 슬롯 소유권의 다중 세션 추적 + `updateRunningSession` tombstone 검사 (ISSUE-001)
-2. `deleteAllSessions` 경합 해소 — ISSUE-001과 같은 PR (ISSUE-003)
-3. Offscreen/SW 왕복 타임아웃 + 명시적 내보내기 오류 (ISSUE-002)
-
-## 10. Follow-up (2026-12-02 구현)
-
-위 1~9절의 제안은 감사 이후 모두 구현되었다(인덱스 기반 큐 조회 1건은 기존 테스트와 충돌하여 제외, 사유 아래 참고).
-
-- ISSUE-001: 소유권 스냅샷에 세션별 heartbeat 맵(`sessions`) 추가, heartbeat 병합, 세션 단위 release. history는 `resolveLiveCaptureSessionIds` 집합으로 판정.
-- ISSUE-001b: `updateRunningSession`이 백엔드 부재 + tombstone 조건에서 거부. `saveSession`/import/replay 부활은 의도된 동작으로 유지.
-- ISSUE-003: `deleteAllSessions` 범위 고정 + 범위 tombstone + 사후 검증(잔여/신규 running 보고).
-- ISSUE-002: `withTimeout` + `BLOB_REQUEST_TIMEOUT_MS`(15초)를 Blob 요청·offscreen 메시지에 적용, 기존 data URL 폴백 규칙 유지.
-- 파일명 sanitize에 제어문자·末尾 마침표/공백 제거 추가.
-- 종료 큐 dead-letter: 3회 연속 실패 시 재시도 중단, 항목 보존, `lastReplayDeadLetterSessionIds` 진단 + 옵션 화면 노출.
-- 적용하지 않은 항목: 큐 전체 스캔의 인덱스 기반 축소 — 기존 테스트(공유 인덱스에 없어도 durable 레코드 노출)가 전체 스캔 동작을 명시하므로 현행 유지.
-- 문서: README 다중 탭 삭제 안내, CLAUDE.md §8 동작 규칙 + §8.1 상태 전이 추가.
-- 검증: 전체 테스트·타입체크·린트·prettier 통과.
+1. **ISSUE-002 + ISSUE-003 (함께):** lineage 삭제 가드에 최근 persisted `running` 판정을 추가하고, 고아 `running` 정리 경로를 만든다. 사용자 데이터 상태에 영향을 주는 유일한 잔여 문제다.
+2. **ISSUE-001:** tombstone 조회를 IDB 트랜잭션 밖으로 옮기고, macrotask storage mock 회귀 테스트를 추가한다. 모든 세션의 hot path이고 수정 비용이 가장 낮다.
+3. **ISSUE-004:** 분할 임계값 상한을 SW 저장 상한과 정합시킨다.

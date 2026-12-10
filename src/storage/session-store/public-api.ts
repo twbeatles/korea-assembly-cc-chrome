@@ -28,5 +28,6 @@ export {
   exportSessionLineageData,
   replayQueuedExitPersistRecords,
   closeRunningSessionsOnStartup,
+  closeOrphanedRunningSessions,
   resetSessionStoreForTests,
 } from "./public-api/index";

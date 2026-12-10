@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionRecord } from "../../../core/subtitle-models";
 import { resolveSessionLineageId } from "../../../core/subtitle-models";
 import {
+  closeOrphanedRunningSessions,
   deleteSessionLineage,
   listSessionLineagesPage,
   searchSessionLineagesPage,
@@ -109,6 +110,14 @@ export function useHistoryLibrary() {
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  useEffect(() => {
+    // 탭 크래시·종료 저장 실패로 남은 고아 running 기록을 startup 을 기다리지 않고
+    // 닫는다. 성공하면 라이브러리 revision 이 바뀌어 목록이 다시 로드된다.
+    void closeOrphanedRunningSessions().catch(() => {
+      // best-effort: 가드는 고아 기록을 이미 수집 중으로 보지 않는다.
+    });
+  }, []);
 
   useEffect(() => {
     checkedIdsRef.current = checkedIds;

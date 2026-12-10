@@ -158,7 +158,12 @@ import {
   deleteFallbackRecord,
 } from "../fallback/storage";
 
-import { isLiveCapturingSession } from "../../../content/runtime/capture-ownership";
+import {
+  getChromeLocalOwnershipStorage,
+  isPossiblyCapturingSession,
+  readCaptureOwnership,
+  type CaptureOwnershipSnapshot,
+} from "../../../content/runtime/capture-ownership";
 import { loadSession } from "../load-session";
 import { listSessionLineageSegments } from "./queries";
 import { editedMetadataFields } from "../backend-reconciliation";
@@ -203,14 +208,18 @@ export async function updateRunningSession(
   }
 
   const sessionId = typeof session.id === "string" ? session.id : "";
+  // tombstone 조회는 IDB 트랜잭션을 열기 전(preflight)에 끝낸다. mutator 안에서
+  // chrome.storage 를 await 하면 트랜잭션이 auto-commit 되어 첫 autosave 가
+  // 매번 폴백 저장소로 우회된다.
+  let deletedTombstone = false;
   return writeMutatedSessionRecord(
     sessionId,
     // 삭제된 세션에 대한 autosave 부활을 막는다. 양쪽 백엔드에 기록이 없고
     // tombstone만 남은 경우가 삭제 조건이다. 삭제 후 명시적 복원 경로
     // (saveSession/import/replay)로 기록이 존재하면 통과시키므로,
     // 복원 후 이어지는 수집은 막지 않는다.
-    async (latest) => {
-      if (!latest && sessionId && (await isSessionDeleted(sessionId))) {
+    (latest) => {
+      if (!latest && deletedTombstone) {
         throwSessionStoreMutationError(DELETED_SESSION_WRITE_ERROR);
       }
       const normalized = normalizeSessionRecord(
@@ -224,7 +233,14 @@ export async function updateRunningSession(
       );
       return mergeCaptureSnapshotWithStoredEdits(normalized, latest);
     },
-    { captureSnapshot: true },
+    {
+      captureSnapshot: true,
+      preflight: async () => {
+        deletedTombstone = sessionId
+          ? await isSessionDeleted(sessionId)
+          : false;
+      },
+    },
   );
 }
 
@@ -310,7 +326,8 @@ export async function updateSessionContent(
     throw new Error("기록을 찾지 못했습니다.");
   }
 
-  const liveByOwnership = await isLiveCapturingSession(sessionId);
+  // 소유권 스냅샷은 IDB 트랜잭션 전에(preflight) 읽는다.
+  let ownershipSnapshot: CaptureOwnershipSnapshot | null = null;
   return writeMutatedSessionRecord(
     sessionId,
     (latest) => {
@@ -318,16 +335,24 @@ export async function updateSessionContent(
         throwSessionStoreMutationError("기록을 찾지 못했습니다.");
       }
 
+      // 고아 running 기록(수집 탭이 사라진 기록)은 수집 중으로 보지 않는다.
       if (
         patch.entries !== undefined &&
         isStructuralEntryPatch(latest.entries, patch.entries) &&
-        (latest.status === "running" || liveByOwnership)
+        isPossiblyCapturingSession(latest, ownershipSnapshot)
       ) {
         throwSessionStoreMutationError(LIVE_CAPTURE_STRUCTURAL_EDIT_ERROR);
       }
 
       return applySessionContentPatch(latest, patch, new Date().toISOString());
     },
-    { editedMetadata: editedMetadataFields(patch) },
+    {
+      editedMetadata: editedMetadataFields(patch),
+      preflight: async () => {
+        ownershipSnapshot = await readCaptureOwnership(
+          getChromeLocalOwnershipStorage(),
+        );
+      },
+    },
   );
 }

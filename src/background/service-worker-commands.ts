@@ -121,13 +121,21 @@ export async function downloadExportWithFallback(
     );
 
   let blobUrl = "";
+  const blobUrlRequest = Promise.resolve().then(() =>
+    dependencies.requestBlobUrl(content, mimeType),
+  );
   try {
     blobUrl = await withTimeout(
-      dependencies.requestBlobUrl(content, mimeType),
+      blobUrlRequest,
       dependencies.requestBlobUrlTimeoutMs ?? BLOB_REQUEST_TIMEOUT_MS,
       "Blob URL request",
     );
   } catch (error) {
+    // 타임아웃은 대기만 끊는다. 늦게 생성된 Blob URL 은 아무도 추적하지 않으므로
+    // 도착하는 즉시 회수해 offscreen 문서 메모리에 남지 않게 한다.
+    void blobUrlRequest
+      .then((lateUrl) => dependencies.revokeBlobUrl(lateUrl))
+      .catch(() => {});
     dependencies.onBlobFallbackError?.(error);
     if (!canUseDataUrlFallback()) {
       throw resolveDataUrlFallbackError();

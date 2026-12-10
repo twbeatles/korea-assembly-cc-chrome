@@ -24,7 +24,7 @@
 
 ## 3. 필수 명령
 
-현재 배포 준비 버전은 `1.0.17`이며 Node.js 26 / Vitest 5를 사용합니다. 릴리스 절차·변경 이력은 `DEPLOYMENT.md`, 패키지 검증 정보는 `RELEASE_1.0.17.md`를 참고합니다.
+현재 패키지 버전은 `1.0.18`이며 Node.js 26 / Vitest 5를 사용합니다. 릴리스 절차는 `DEPLOYMENT.md`, 패키지 검증 정보는 `RELEASE_1.0.18.md`, 최신 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고합니다.
 
 ```bash
 npm ci

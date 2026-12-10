@@ -526,23 +526,41 @@ export async function clearChromeFallbackRecordsForTests(): Promise<void> {
   }
 }
 
-export async function clearFallbackRecords(action: string): Promise<void> {
-  if (!hasChromeStorageFallback()) {
-    memoryFallbackStore.clear();
-    return;
+/**
+ * 공용 폴백 잠금 안에서 고정 범위의 레코드와 검색용 인덱스를 정리한다.
+ */
+export async function clearFallbackRecords(
+  action: string,
+  targetIds: ReadonlySet<string>,
+): Promise<void> {
+  if (hasChromeStorageFallback()) {
+    try {
+      await enqueueFallbackMutation(async () => {
+        await migrateLegacyChromeFallbackUnlocked();
+        const keys = getFallbackStorageKeys(
+          await chrome.storage.local.get(null),
+        );
+        const recordKeys = keys.filter((key) =>
+          key.startsWith(FALLBACK_RECORD_PREFIX),
+        );
+        const keysToDelete = recordKeys.filter((key) =>
+          targetIds.has(key.slice(FALLBACK_RECORD_PREFIX.length)),
+        );
+        if (keysToDelete.length === recordKeys.length) {
+          if (keys.length > 0) {
+            await chrome.storage.local.remove(keys);
+          }
+        } else if (keysToDelete.length > 0) {
+          await chrome.storage.local.remove(keysToDelete);
+          await recoverFallbackIndexUnlocked();
+        }
+      });
+    } catch (error) {
+      throw buildFallbackWriteError(action, error);
+    }
   }
-
-  try {
-    await enqueueFallbackMutation(async () => {
-      const all = await chrome.storage.local.get(null);
-      const keys = getFallbackStorageKeys(all);
-      if (keys.length) {
-        await chrome.storage.local.remove(keys);
-      }
-    });
-    memoryFallbackStore.clear();
-  } catch (error) {
-    throw buildFallbackWriteError(action, error);
+  for (const id of targetIds) {
+    memoryFallbackStore.delete(id);
   }
 }
 

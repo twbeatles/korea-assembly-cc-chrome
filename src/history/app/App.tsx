@@ -258,6 +258,7 @@ export default function App() {
           showStarredOnly={library.showStarredOnly}
           actionButtonsDisabled={library.actionButtonsDisabled}
           captureInProgress={detail.captureInProgress}
+          lineageCaptureInProgress={detail.lineageCaptureInProgress}
           noteDraft={detail.noteDraft}
           tagDraft={detail.tagDraft}
           categoryDraft={detail.categoryDraft}

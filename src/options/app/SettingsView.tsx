@@ -16,6 +16,7 @@ import {
   SEGMENT_PRESET_OPTIONS,
   getFieldDescription,
   getFieldLabel,
+  getFieldMax,
   getFieldMin,
   getFieldUnit,
   getToggleCopy,
@@ -93,6 +94,8 @@ export function SettingsView(props: {
     const fieldUnit = getFieldUnit(field);
     const inputId = `setting-${field}`;
     const fieldError = numberFieldErrors[field];
+    const minimum = getFieldMin(field);
+    const maximum = getFieldMax(field);
     return (
       <SettingInputCard
         key={field}
@@ -106,12 +109,20 @@ export function SettingsView(props: {
           <input
             type="number"
             id={inputId}
-            min={getFieldMin(field)}
+            min={minimum}
+            max={maximum}
             step={1}
             aria-label={getFieldLabel(field)}
             value={numberDrafts[field]}
             aria-invalid={Boolean(fieldError)}
-            aria-describedby={fieldError ? `${inputId}-error` : undefined}
+            aria-describedby={
+              [
+                maximum === undefined ? "" : `${inputId}-range`,
+                fieldError ? `${inputId}-error` : "",
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             onChange={(event) =>
               handleNumberDraftChange(field, event.target.value)
             }
@@ -119,6 +130,13 @@ export function SettingsView(props: {
           />
           {fieldUnit ? <span className="input-suffix">{fieldUnit}</span> : null}
         </div>
+        {maximum === undefined ? null : (
+          <small id={`${inputId}-range`}>
+            허용 범위 {minimum.toLocaleString("ko-KR")}~
+            {maximum.toLocaleString("ko-KR")}
+            {fieldUnit ? ` ${fieldUnit}` : ""}
+          </small>
+        )}
       </SettingInputCard>
     );
   };

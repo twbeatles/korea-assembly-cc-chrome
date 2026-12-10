@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   CAPTURE_OWNERSHIP_STORAGE_KEY,
@@ -44,6 +44,47 @@ function createMemoryStorage(
 }
 
 describe("capture ownership", () => {
+  it("serializes overlapping claims and heartbeats through the same Web Lock", async () => {
+    const storage = createMemoryStorage();
+    let pending: Promise<unknown> = Promise.resolve();
+    const request = vi.fn(<T>(_name: string, task: () => Promise<T>) => {
+      const next = pending.then(task);
+      pending = next;
+      return next;
+    });
+    vi.stubGlobal("navigator", { locks: { request } });
+    const now = 1_000_000;
+    try {
+      await Promise.all([
+        claimCaptureOwnership({
+          storage,
+          ownerId: "tab-a",
+          sessionId: "a",
+          now,
+        }),
+        claimCaptureOwnership({
+          storage,
+          ownerId: "tab-b",
+          sessionId: "b",
+          now,
+        }),
+        heartbeatCaptureOwnership({
+          storage,
+          ownerId: "tab-a",
+          sessionId: "a",
+          now: now + 5_000,
+        }),
+      ]);
+      expect(await readCaptureOwnership(storage)).toMatchObject({
+        ownerId: "tab-b",
+        sessions: { a: now + 5_000, b: now },
+      });
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(new Set(request.mock.calls.map(([name]) => name)).size).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("detects foreign active ownership within the stale window", () => {
     const now = 1_000_000;
     expect(

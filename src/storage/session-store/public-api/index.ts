@@ -33,5 +33,6 @@ export {
 export {
   replayQueuedExitPersistRecords,
   closeRunningSessionsOnStartup,
+  closeOrphanedRunningSessions,
   resetSessionStoreForTests,
 } from "./startup";

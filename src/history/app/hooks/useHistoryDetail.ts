@@ -8,6 +8,7 @@ import {
 } from "../../../core/session-lineage";
 import {
   CAPTURE_OWNERSHIP_STORAGE_KEY,
+  isPossiblyCapturingSession,
   resolveLiveCaptureSessionIds,
   type CaptureOwnershipSnapshot,
 } from "../../../content/runtime/capture-ownership";
@@ -83,9 +84,9 @@ export function useHistoryDetail({
   );
   const [panelSpeakerHighlightEnabled, setPanelSpeakerHighlightEnabled] =
     useState(DEFAULT_EXTENSION_SETTINGS.panelSpeakerHighlightEnabled);
-  const [liveCaptureSessionIds, setLiveCaptureSessionIds] = useState<string[]>(
-    [],
-  );
+  const [ownershipSnapshot, setOwnershipSnapshot] =
+    useState<CaptureOwnershipSnapshot | null>(null);
+  const liveCaptureSessionIds = resolveLiveCaptureSessionIds(ownershipSnapshot);
 
   const selectedLineageId =
     selectedLineageSummary?.lineageId ??
@@ -136,11 +137,17 @@ export function useHistoryDetail({
       speakerUnknownDraft !== (selectedSession.speakerLabels?.unknown ?? "")
     : false;
   const hasUnsavedSessionDraft = hasUnsavedNote || hasUnsavedMetadata;
-  const captureInProgress =
-    selectedSession?.status === "running" ||
-    Boolean(
-      selectedSession && liveCaptureSessionIds.includes(selectedSession.id),
-    );
+  // persisted running 이어도 수집 탭이 사라진 고아 기록이면 수집 중으로 보지 않는다.
+  // 판정 규칙은 저장소 삭제·구조 편집 가드와 같은 isPossiblyCapturingSession 이다.
+  const isSessionPossiblyCapturing = (session: SessionRecord): boolean =>
+    isPossiblyCapturingSession(session, ownershipSnapshot);
+  const captureInProgress = selectedSession
+    ? isSessionPossiblyCapturing(selectedSession)
+    : false;
+  /** 회의(lineage) 삭제 가드: 어떤 세그먼트라도 수집 중일 수 있으면 true. */
+  const lineageCaptureInProgress = availableLineageSessions.some(
+    isSessionPossiblyCapturing,
+  );
   const showingLineageView =
     lineageViewEnabled && hasLineageSegments && !!lineageAggregateSession;
   const shouldOfferSplitExport =
@@ -300,10 +307,10 @@ export function useHistoryDetail({
     const applyOwnershipSnapshot = (value: unknown): void => {
       const snapshot = value as CaptureOwnershipSnapshot | null;
       if (!snapshot || typeof snapshot !== "object") {
-        setLiveCaptureSessionIds([]);
+        setOwnershipSnapshot(null);
         return;
       }
-      setLiveCaptureSessionIds(resolveLiveCaptureSessionIds(snapshot));
+      setOwnershipSnapshot(snapshot);
     };
 
     if (chrome.storage.local?.get) {
@@ -435,6 +442,7 @@ export function useHistoryDetail({
     hasUnsavedSessionDraft,
     discardUnsavedNoteDraft,
     captureInProgress,
+    lineageCaptureInProgress,
     liveCaptureSessionId: liveCaptureSessionIds[0] ?? "",
     liveCaptureSessionIds,
     recentCopyLineCount,

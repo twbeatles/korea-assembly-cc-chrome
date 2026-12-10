@@ -159,6 +159,11 @@ export async function preserveStoredSessionMetadata(
   return mergeCaptureSnapshotWithStoredEdits(record, existingRecord);
 }
 
+/**
+ * IDB `readwrite` 트랜잭션 안에서 호출된다. IDB 요청 외의 비동기 I/O
+ * (chrome.storage, fetch, 타이머 등)를 await 하면 트랜잭션이 auto-commit 된다.
+ * 그런 조회는 `WriteSessionRecordOptions.preflight` 로 미리 수행한다.
+ */
 export type SessionRecordMutator = (
   latest: SessionRecord | undefined,
 ) => SessionRecord | Promise<SessionRecord>;
@@ -240,6 +245,7 @@ async function writeSessionRecordUnlocked(
     notifyRevision?: boolean;
     captureSnapshot?: boolean;
     editedMetadata?: EditableMetadataField[];
+    preflight?: () => Promise<void>;
   } = {},
 ): Promise<SessionRecord> {
   if (hasExtensionContextInvalidated()) {
@@ -249,6 +255,10 @@ async function writeSessionRecordUnlocked(
   if (!sessionId) {
     throw new Error("세션 id가 올바르지 않습니다.");
   }
+
+  // Non-IDB async reads the mutator needs (e.g. tombstones) must finish before
+  // the IDB transaction opens. The mutator itself must stay free of them.
+  await options.preflight?.();
 
   const allowFallbackOnIndexedDbError =
     options.allowFallbackOnIndexedDbError !== false;
@@ -341,6 +351,12 @@ export interface WriteSessionRecordOptions {
   editedMetadata?: EditableMetadataField[];
   allowFallbackOnIndexedDbError?: boolean;
   notifyRevision?: boolean;
+  /**
+   * 세션 잠금 안에서, IDB 트랜잭션을 열기 전에 실행된다. mutator 가 필요로 하는
+   * Chrome storage 등 IDB 외 비동기 조회는 여기서 끝내야 한다. mutator 안에서
+   * await 하면 IDB 트랜잭션이 auto-commit 되어 쓰기가 폴백으로 우회된다.
+   */
+  preflight?: () => Promise<void>;
   /**
    * false 이면 호출측이 이미 enqueueSessionWrite 로 직렬화한 것으로 보고
    * 내부 큐를 생략한다. (중첩 큐 deadlock 방지)

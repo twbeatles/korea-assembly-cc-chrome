@@ -138,8 +138,15 @@ import {
   bumpSessionLibraryRevision,
   stopRunningRecord,
   preserveStoredSessionMetadata,
+  throwSessionStoreMutationError,
+  writeMutatedSessionRecord,
   writeSessionRecord,
 } from "../mutations-internal";
+import {
+  getChromeLocalOwnershipStorage,
+  isOrphanedRunningRecord,
+  readCaptureOwnership,
+} from "../../../content/runtime/capture-ownership";
 import {
   sortSessions,
   cloneLineageSummary,
@@ -341,6 +348,86 @@ export async function closeRunningSessionsOnStartup(): Promise<StartupCleanupSum
     detectedCount,
     closedCount,
     failedCount: detectedCount - closedCount,
+  };
+}
+
+const ORPHAN_CLOSE_SKIPPED = "orphaned-running-close-skipped";
+
+/**
+ * 비정상 종료(렌더러 크래시, 종료 저장 실패 등)로 남은 고아 `running` 기록을
+ * startup 을 기다리지 않고 `stopped` 로 닫는다. 수집 탭의 heartbeat 가 guard 폭
+ * 안에 있거나 최근에 갱신된 기록은 건드리지 않는다. 판정은 세션 쓰기 잠금 안에서
+ * 최신 기록으로 다시 확인하므로, 동시에 도착한 autosave 와 경합하지 않는다.
+ */
+export async function closeOrphanedRunningSessions(
+  now = Date.now(),
+): Promise<StartupCleanupSummary> {
+  const snapshot = await readCaptureOwnership(getChromeLocalOwnershipStorage());
+  const [indexedDbRecords, fallbackRecords] = await Promise.all([
+    tryIndexedDb(async () => listIndexedDbSessionsByStatus("running")),
+    listFallbackRecords({ limit: Number.MAX_SAFE_INTEGER }).catch(
+      () => [] as SessionRecord[],
+    ),
+  ]);
+  const candidates = new Set<string>();
+  [
+    ...(indexedDbRecords.ok && indexedDbRecords.value
+      ? indexedDbRecords.value
+      : []),
+    ...fallbackRecords,
+  ].forEach((record) => {
+    if (record?.id && isOrphanedRunningRecord(record, snapshot, now)) {
+      candidates.add(record.id);
+    }
+  });
+
+  let closedCount = 0;
+  let failedCount = 0;
+  let skippedCount = 0;
+  for (const sessionId of candidates) {
+    try {
+      let latestOwnership = snapshot;
+      await writeMutatedSessionRecord(
+        sessionId,
+        (latest) => {
+          if (
+            !latest ||
+            !isOrphanedRunningRecord(latest, latestOwnership, now)
+          ) {
+            throwSessionStoreMutationError(ORPHAN_CLOSE_SKIPPED);
+          }
+          return stopRunningRecord(latest);
+        },
+        {
+          notifyRevision: false,
+          preflight: async () => {
+            latestOwnership = await readCaptureOwnership(
+              getChromeLocalOwnershipStorage(),
+            );
+          },
+        },
+      );
+      closedCount += 1;
+    } catch (error) {
+      if (error instanceof Error && error.message === ORPHAN_CLOSE_SKIPPED) {
+        skippedCount += 1;
+        continue;
+      }
+      failedCount += 1;
+      logStoreError(
+        `Failed to close orphaned running session ${sessionId}`,
+        error,
+      );
+    }
+  }
+
+  if (closedCount > 0) {
+    await bumpSessionLibraryRevision();
+  }
+  return {
+    detectedCount: candidates.size - skippedCount,
+    closedCount,
+    failedCount,
   };
 }
 

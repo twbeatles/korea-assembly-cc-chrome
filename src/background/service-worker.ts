@@ -338,12 +338,37 @@ async function requestBlobUrl(
     content,
     OFFSCREEN_BLOB_CHUNK_SIZE,
   );
-  const response = await sendOffscreenMessage({
-    type: "OFFSCREEN_CREATE_BLOB_URL",
-    content: contentParts.length === 1 ? contentParts[0] : undefined,
-    contentParts: contentParts.length > 1 ? contentParts : undefined,
-    mimeType,
-  });
+  const pendingResponse = callbackPromise<OffscreenDocumentResponse>(
+    (callback) =>
+      chrome.runtime.sendMessage(
+        {
+          type: "OFFSCREEN_CREATE_BLOB_URL",
+          content: contentParts.length === 1 ? contentParts[0] : undefined,
+          contentParts: contentParts.length > 1 ? contentParts : undefined,
+          mimeType,
+        } satisfies OffscreenDocumentMessage,
+        callback,
+      ),
+  );
+  let response: OffscreenDocumentResponse;
+  try {
+    response = await withTimeout(
+      pendingResponse,
+      BLOB_REQUEST_TIMEOUT_MS,
+      "Offscreen document",
+    );
+  } catch (error) {
+    // 타임아웃 뒤에 도착한 Blob URL 은 추적되지 않으므로 바로 회수한다.
+    void pendingResponse.then(
+      (lateResponse) => {
+        if (lateResponse?.ok && lateResponse.url) {
+          void revokeBlobUrl(lateResponse.url);
+        }
+      },
+      () => undefined,
+    );
+    throw error;
+  }
   if (!response.ok || !response.url) {
     throw new Error(
       response.ok ? "Blob URL을 생성하지 못했습니다." : response.error,

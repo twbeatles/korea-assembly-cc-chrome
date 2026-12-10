@@ -25,7 +25,7 @@
 - 종료 큐 replay 3회 연속 실패 시 dead-letter 고정 (항목 보존, 옵션 진단 노출).
 - 페이지 패널 알림 영역 깜빡임 완화 (폴링 수집 중 문구 고정, 한 줄 말줄임 고정 높이).
 
-자세한 근거: [기능 감사](PROJECT_AUDIT.md), [릴리스 노트](DEPLOYMENT.md#11-릴리스-노트).
+당시 감사 본문은 `git show 8ea3245:PROJECT_AUDIT.md`로 확인할 수 있습니다. 1.0.18 소스의 후속 변경은 [Round 3 대응 기록](AUDIT_REMEDIATION.md#round-3-대응)에 있습니다.
 
 ## 검증 결과
 
