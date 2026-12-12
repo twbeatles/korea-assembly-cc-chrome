@@ -176,6 +176,13 @@ export async function saveSession(
   options: {
     clearQueuedUpToUpdatedAt?: string;
     preserveTimestamps?: boolean;
+    /**
+     * true 이면 잠금 안에서 저장본을 한 번 더 확인하고, 저장소가 이미 더 최신이면
+     * 스냅샷 쓰기를 건너뛰고 저장본을 그대로 둔다. replay 의 load-판단과 save-쓰기
+     * 사이에 끼어든 최신 저장이 merge 에서 잘려나가는 것을 막는다.
+     * 큐 정리는 기존 기준대로 수행하므로 오래된 큐 항목은 그대로 비워진다.
+     */
+    skipIfStoredNewer?: boolean;
   } = {},
 ): Promise<SessionRecord> {
   if (hasExtensionContextInvalidated()) {
@@ -186,6 +193,13 @@ export async function saveSession(
   return writeMutatedSessionRecord(
     sessionId,
     (latest) => {
+      if (
+        options.skipIfStoredNewer &&
+        latest &&
+        latest.updatedAt.localeCompare(session.updatedAt) > 0
+      ) {
+        return latest;
+      }
       const normalized = normalizeSessionRecord(
         {
           ...session,

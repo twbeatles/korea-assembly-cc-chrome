@@ -31,3 +31,21 @@
 - 해석: 분포가 좁아진 것은 불일치 세션의 본문 하이드레이션을 건너뛰어
   쿼리별 작업량이 균일해졌기 때문이다. 실측 대상·방법은 A6과 동일하게
   사용자 몫으로 남긴다.
+
+## 2026-12-12 — 감사 Round 4 지적 대응 (기준 `84d0fb5`)
+
+- ISSUE-001: `saveSession`에 `skipIfStoredNewer`를 추가하고 replay 저장에 적용.
+  잠금 안 재확인으로 끼어든 최신본의 merge 유실을 막는다(큐 정리는 기존 기준 유지).
+  단위 2건 추가. 일회성 프로브로 파괴 원시 연산 재현 후 해소 확인, 프로브는 삭제.
+- ISSUE-002: `queueExitPersistRecord`가 같은 세션의 기존 카운터(메모리·durable 중 큰 값)를
+  유지. 재큐로 dead-letter가 풀리던 경로 차단. 테스트 1건 추가.
+- ISSUE-004: 파트 파일명에 `_g<groupId 뒤 8자>` 추가. 가져오기는 JSON 안 groupId 판별이라
+  호환 유지. 테스트 갱신 + 상이성 1건 추가.
+- ISSUE-005: hit 스니펫 코드 포인트 절단. 경계 이모지 테스트 1건 추가.
+- ISSUE-006: 목록 경로를 메타데이터 조회로 교체(대표 표시는 메타데이터 기반).
+- ISSUE-007: 가져오기 합계 100 MiB 상한, 초과 시 읽기 전 거부(원자적). UI 테스트 1건 추가.
+- 프로세스: `npm run test:timezone`(KST 3종) 추가, README 명령표에 기재. KST 18건 통과.
+- E2E: 스모크에 History 검색 필터·deep-link·분할 파트 누락 경고 추가. headless 통과.
+- 검증: typecheck TS7·TS6, eslint 경고 0, prettier, vitest 99파일 756건, check:version,
+  check:depsync, bench p50 62.85ms / p95 75.19ms / 통과율 1.0, `npm run build` 성공,
+  E2E 통과. 상세는 [AUDIT_REMEDIATION Round 4](AUDIT_REMEDIATION.md#round-4-대응).

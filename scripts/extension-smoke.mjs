@@ -433,6 +433,65 @@ try {
   await historyPage.waitForFunction(
     () => document.querySelectorAll(".session-item").length === 6,
   );
+
+  // History search filters the list, a deep link opens the record, and a
+  // partial split backup warns instead of silently importing.
+  const historyBaseUrl = historyPage.url().split("?")[0];
+  await historyPage
+    .getByRole("searchbox", { name: "전체 기록 검색" })
+    .fill("복원 검증");
+  await historyPage.waitForFunction(
+    () => document.querySelectorAll(".session-item").length === 2,
+  );
+  assert.equal(await historyPage.locator(".session-item").count(), 2);
+  await historyPage.getByRole("searchbox", { name: "전체 기록 검색" }).fill("");
+  await historyPage.waitForFunction(
+    () => document.querySelectorAll(".session-item").length === 6,
+  );
+
+  const deepLink = new URL(historyBaseUrl);
+  deepLink.searchParams.set("lineageId", importedSession.lineageId);
+  deepLink.searchParams.set("sessionId", importedSession.id);
+  await historyPage.goto(deepLink.toString());
+  await historyPage
+    .locator(".entry-card p")
+    .filter({ hasText: expectedTexts[0] })
+    .waitFor();
+  await historyPage.getByText("복원 검증위원회").first().waitFor();
+  await historyPage.goto(historyBaseUrl);
+  await historyPage.waitForFunction(
+    () => document.querySelectorAll(".session-item").length === 6,
+  );
+
+  await historyPage.locator('input[type="file"]').setInputFiles({
+    name: "split_part01of02.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        kind: "assembly-subtitle-session-backup",
+        version: "1",
+        exportedAt: new Date().toISOString(),
+        sessions: [
+          {
+            ...exportedSession,
+            id: "session_e2e_split_part",
+            lineageId: "session_e2e_split_part",
+          },
+        ],
+        split: { groupId: "e2e_split_group", part: 1, total: 2 },
+      }),
+      "utf8",
+    ),
+  });
+  await historyPage
+    .getByText("JSON 가져오기를 완료했습니다. 추가 1건", { exact: false })
+    .waitFor();
+  await historyPage.getByText(/일부 기록이 누락됐을 수 있습니다/).waitFor();
+  await historyPage.reload();
+  await historyPage.waitForFunction(
+    () => document.querySelectorAll(".session-item").length === 7,
+  );
+
   await exerciseCrossContextFallback(
     context,
     historyPage.url(),
@@ -471,7 +530,7 @@ try {
   );
 
   console.log(
-    "Extension smoke passed: DOM + iframe capture → IndexedDB reload → six export formats → restart → JSON and library roundtrip → SW/History concurrent fallback.",
+    "Extension smoke passed: DOM + iframe capture → IndexedDB reload → six export formats → restart → JSON and library roundtrip → History search/deep-link/split-part warning → SW/History concurrent fallback.",
   );
 } catch (error) {
   const reportDir = resolve("test-results/extension-smoke");

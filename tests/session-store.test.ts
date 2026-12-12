@@ -2064,6 +2064,83 @@ describe("session store", () => {
     expect(await listQueuedExitPersistRecords()).toEqual([]);
   });
 
+  it("does not clobber a newer stored record with an older snapshot save", async () => {
+    const sessionId = "session_replay_skip_newer";
+    const entryA = {
+      id: `${sessionId}_entry_a`,
+      text: "첫 자막",
+      timestamp: "2026-03-10T09:00:00.000Z",
+      startTime: "2026-03-10T09:00:00.000Z",
+      endTime: "2026-03-10T09:00:01.000Z",
+    };
+    const entryB = {
+      id: `${sessionId}_entry_b`,
+      text: "둘째 자막",
+      timestamp: "2026-03-10T09:00:01.000Z",
+      startTime: "2026-03-10T09:00:01.000Z",
+      endTime: "2026-03-10T09:00:02.000Z",
+    };
+    await saveSession(
+      {
+        ...buildSession(sessionId, "stopped"),
+        updatedAt: "2026-03-10T09:00:05.000Z",
+        endedAt: "2026-03-10T09:00:05.000Z",
+        subtitleCount: 2,
+        charCount: 8,
+        entries: [entryA, entryB],
+      },
+      { preserveTimestamps: true },
+    );
+
+    await saveSession(
+      {
+        ...buildSession(sessionId, "stopped"),
+        updatedAt: "2026-03-10T09:00:01.000Z",
+        endedAt: "2026-03-10T09:00:01.000Z",
+        entries: [entryA],
+      },
+      {
+        preserveTimestamps: true,
+        clearQueuedUpToUpdatedAt: "2026-03-10T09:00:01.000Z",
+        skipIfStoredNewer: true,
+      },
+    );
+
+    const loaded = await loadSession(sessionId);
+    expect(loaded?.updatedAt).toBe("2026-03-10T09:00:05.000Z");
+    expect(loaded?.entries.map((entry) => entry.id)).toEqual([
+      `${sessionId}_entry_a`,
+      `${sessionId}_entry_b`,
+    ]);
+  });
+
+  it("skips the queued snapshot when a newer record lands during replay load", async () => {
+    const sessionId = "session_replay_db_newer";
+    await queueExitPersistRecord({
+      ...buildSession(sessionId, "stopped"),
+      title: "오래된 스냅샷",
+      updatedAt: "2026-03-10T09:00:01.000Z",
+      endedAt: "2026-03-10T09:00:01.000Z",
+    });
+
+    replayLoadHooks.push(async () => {
+      await saveSession(
+        {
+          ...buildSession(sessionId, "stopped"),
+          title: "최신 저장본",
+          updatedAt: "2026-03-10T09:00:05.000Z",
+          endedAt: "2026-03-10T09:00:05.000Z",
+        },
+        { preserveTimestamps: true },
+      );
+    });
+
+    const summary = await replayQueuedExitPersistRecords();
+    expect(summary.skippedCount).toBe(1);
+    expect((await loadSession(sessionId))?.title).toBe("최신 저장본");
+    expect(await listQueuedExitPersistRecords()).toEqual([]);
+  });
+
   it("limits replay throughput per run and keeps the remainder queued", async () => {
     await queueExitPersistRecord(buildSession("session_limit_a", "stopped"));
     await queueExitPersistRecord(buildSession("session_limit_b", "stopped"));
@@ -2198,6 +2275,34 @@ describe("session store", () => {
       snippet: "예산안 보고 회의",
       segmentNumber: 1,
     });
+  });
+
+  it("cuts hit snippets by code point so emoji survive truncation", async () => {
+    const text = `${"가".repeat(79)}😀가가가가`;
+    await saveSession({
+      ...buildSession("hit_emoji_seg", "saved"),
+      lineageId: "hit_emoji",
+      title: "이모지 회의",
+      committeeName: "이모지위원회",
+      entries: [
+        {
+          id: "hit_entry_emoji",
+          text,
+          timestamp: "2026-03-10T09:00:00.000Z",
+          startTime: "2026-03-10T09:00:00.000Z",
+          endTime: "2026-03-10T09:00:02.000Z",
+        },
+      ],
+    });
+
+    const page = await searchSessionLineagesPage({
+      query: "가가",
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(page.hits["hit_emoji"]?.snippet).toBe(`${"가".repeat(79)}😀`);
+    expect(page.hits["hit_emoji"]?.snippet).not.toContain("�");
   });
 
   it("emits a single legacy-named part when the library fits the limit", async () => {

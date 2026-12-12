@@ -64,3 +64,26 @@
 - Windows에서 `npm run verify` 통과. 테스트 97개 파일의 711건, TypeScript 7·6, ESLint, Prettier, 커버리지 기준, 프로덕션 빌드를 확인했다.
 - 커버리지는 statements 80.68%, branches 72.20%, functions 82.37%, lines 80.80%다. 프로덕션 의존성 감사에서 취약점 0건을 보고했다.
 - `EXTENSION_E2E_HEADLESS=1`로 `node scripts/extension-smoke.mjs`를 실행했다. Chromium에서 DOM·iframe 수집, IndexedDB 재조회, 6종 내보내기, Blob 회수, JSON·라이브러리 복원, 서비스 워커와 History의 동시 폴백 저장을 확인했다.
+
+## Round 4 대응
+
+2026-12-12 기준. [감사 Round 4](PROJECT_AUDIT.md, 기준 `84d0fb5`) 지적 7건의 대응이다. 버전은 1.0.18 유지.
+
+| 감사 항목 | 적용 내용                                                                                                                                                    | 회귀 검증                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| ISSUE-001 | `saveSession`에 `skipIfStoredNewer`를 추가하고 replay 저장에 적용했다. 잠금 안에서 저장본이 스냅샷보다 최신이면 쓰기를 건너뛰고 큐만 기존 기준으로 정리한다. | 최신본 보존 단위 테스트 + replay 중 최신 저장본 적재 시 건너뜀 테스트. 일회성 프로브로 파괴 원시 연산 재현 후 수정으로 해소 확인. |
+| ISSUE-002 | `queueExitPersistRecord`가 같은 세션의 기존 카운터를(메모리·durable 중 큰 값) 유지한다. 스냅샷 시각이 새로워져도 실패 연속성이 끊기지 않는다.                | 재큐 후 카운터 2 유지 테스트. 기존 freshness 가드 테스트는 그대로 통과.                                                           |
+| ISSUE-003 | 테스트의 날짜 생성자를 로컬 시각으로 바꿨다(커밋 `84d0fb5`). 제품 코드 변경 없음.                                                                            | KST·UTC 양쪽 전체 통과 + CI 3축 녹색.                                                                                             |
+| ISSUE-004 | 파트 파일명에 `_g<groupId 뒤 8자>`를 붙였다. 가져오기는 JSON 안의 `split.groupId`로 판별하므로 호환 유지.                                                    | 파일명 단언 + 같은 시각·다른 그룹 파일명 상이 테스트.                                                                             |
+| ISSUE-005 | hit 스니펫을 `Array.from(...).slice(0, 80)`으로 코드 포인트 단위 절단으로 바꿨다.                                                                            | 경계 이모지 스니펫 테스트.                                                                                                        |
+| ISSUE-006 | `listSessionLineagesPage`의 IndexedDB 전체 레코드 조회를 메타데이터 조회로 바꿨다. 대표 표시가 메타데이터 기반임을 확인 후 교체.                             | 전체 스위트 + E2E History 목록·검색 동작으로 확인.                                                                                |
+| ISSUE-007 | 파일 합계 100 MiB 상한(`SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_*`)을 두고 초과 시 읽기 전 거부한다. 부분 반영이 생기지 않는다.                             | 초과 묶음 UI 거부 테스트 + README 안내 추가.                                                                                      |
+| 프로세스  | `npm run test:timezone`(KST 3종 로컬 실행 스크립트) 추가 + README 명령표에 기재.                                                                             | KST에서 18건 통과 확인.                                                                                                           |
+| E2E       | 스모크에 History 검색 필터·deep-link 세그먼트 확인·분할 파트 누락 경고를 추가했다. 분할 대용량 자체는 합성 한도 테스트로 둔다.                               | headless Chromium E2E 통과.                                                                                                       |
+
+### Round 4 검증 결과
+
+- Windows에서 typecheck(TS7), ESLint(경고 0), Prettier, `vitest run` 99파일 756건, `check:version`, `check:depsync` 통과.
+- `npm run bench:history-search`: p50 62.85ms, p95 75.19ms, max 85.08ms, 1000ms 예산 통과율 1.0 (A7 이후와 동등).
+- `npm run build` 성공. `EXTENSION_E2E_HEADLESS=1 npm run test:e2e:extension` 통과(신규 History 시나리오 포함).
+- 실제 사용자 데이터는 사용하지 않았다. 실방송 비교(A6 후반)는 사용자 몫으로 남는다.

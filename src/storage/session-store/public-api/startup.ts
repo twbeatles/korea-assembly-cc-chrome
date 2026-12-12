@@ -229,6 +229,9 @@ export async function replayQueuedExitPersistRecords(
         // 스냅샷의 updatedAt을 그대로 저장해야 후속 스냅샷과
         // DB 기록의 신구 판단이 내용 순서와 일치한다.
         preserveTimestamps: true,
+        // load-판단과 save-쓰기 사이에 끼어든 최신 저장이 있으면
+        // merge 에서 잘라내지 말고 저장본을 그대로 둔다.
+        skipIfStoredNewer: true,
       });
       replayedCount += 1;
       if (deadLetterSessionIds.has(queuedRecord.sessionId)) {

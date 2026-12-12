@@ -19,6 +19,10 @@ export const SESSION_BACKUP_KIND = "assembly-subtitle-session-backup";
 export const SESSION_BACKUP_VERSION = "1";
 export const SESSION_LIBRARY_TRANSFER_LIMIT_BYTES = 25 * 1024 * 1024;
 export const SESSION_LIBRARY_TRANSFER_LIMIT_LABEL = "25 MiB";
+// 한 번에 가져오는 파일 합계 상한. 탭 메모리를 보호하기 위한 것으로,
+// 넘으면 읽기 전에 거부하므로 부분 반영이 생기지 않는다.
+export const SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_BYTES = 100 * 1024 * 1024;
+export const SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_LABEL = "100 MiB";
 const SUPPORTED_SESSION_BACKUP_VERSIONS = new Set([SESSION_BACKUP_VERSION]);
 
 export interface ParsedSessionImportPayload {
@@ -422,12 +426,17 @@ export function buildSessionBackupFilename(exportedAt = new Date()): string {
 
 export function buildSessionBackupPartFilename(
   exportedAt: Date,
+  groupId: string,
   part: number,
   total: number,
 ): string {
   const base = buildSessionBackupFilename(exportedAt).replace(/\.json$/, "");
   const width = Math.max(2, String(total).length);
-  return `${base}_part${String(part).padStart(width, "0")}of${String(total).padStart(width, "0")}.json`;
+  // 같은 초에 만든 분할 백업끼리 파일명이 겹치지 않도록 그룹 식별자를 붙인다.
+  // 가져오기는 JSON 안의 split.groupId로 판별하므로 파일명과 무관하다.
+  const groupSuffix =
+    groupId.replace(/[^A-Za-z0-9]/g, "").slice(-8) || "nogroup";
+  return `${base}_part${String(part).padStart(width, "0")}of${String(total).padStart(width, "0")}_g${groupSuffix}.json`;
 }
 
 function isBackupSplitInfoLike(value: unknown): boolean {

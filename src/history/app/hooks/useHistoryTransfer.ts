@@ -16,6 +16,8 @@ import {
   assertSessionLibraryTransferSizeWithinLimit,
   extractBackupSplitInfo,
   parseSessionImportPayload,
+  SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_BYTES,
+  SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_LABEL,
   summarizeBackupSplitGroups,
   type ParsedBackupSplitInfo,
 } from "../../../storage/session-backup";
@@ -384,6 +386,15 @@ export function useHistoryTransfer({
     }
     if (jsonTaskLocked()) {
       setMessage(jsonTaskBusyMessage);
+      return;
+    }
+
+    const totalBytes = files.reduce((sum, file) => sum + (file.size || 0), 0);
+    if (totalBytes > SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_BYTES) {
+      setMessage(
+        `가져올 파일 합계가 ${SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_LABEL}를 넘습니다. ` +
+          "파일을 나눠서 가져오세요.",
+      );
       return;
     }
 

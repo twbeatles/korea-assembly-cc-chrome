@@ -295,7 +295,7 @@ export async function buildSessionLibraryBackupPartExports(
           filename:
             totalParts <= 1
               ? buildSessionBackupFilename(now)
-              : buildSessionBackupPartFilename(now, part, totalParts),
+              : buildSessionBackupPartFilename(now, groupId, part, totalParts),
           format: "json",
           mimeType: "application/json;charset=utf-8",
           content,
@@ -478,10 +478,9 @@ export async function listSessionLineagesPage(
 ): Promise<SessionLineagePageResult> {
   const epoch = readSearchEpoch();
   throwIfAborted(options.signal, "기록 목록 조회가 취소됐습니다.");
+  // 목록 표시는 대표 세션 메타데이터만 쓰므로 엔트리를 읽지 않는다.
   const [indexedDbResult, fallbackRecords] = await Promise.all([
-    tryIndexedDb(async () =>
-      listIndexedDbSessions({ limit: Number.MAX_SAFE_INTEGER }),
-    ),
+    tryIndexedDb(async () => listIndexedDbSessionMetadataRecords()),
     listFallbackMetadataRecords({ limit: Number.MAX_SAFE_INTEGER }),
   ]);
   throwIfAborted(options.signal, "기록 목록 조회가 취소됐습니다.");
@@ -629,7 +628,8 @@ function buildSessionLineageSearchHits(
       sessionId: best.session.id,
       entryId: best.firstHit.entryId,
       field: best.firstHit.field,
-      snippet: best.firstHit.text.slice(0, 80),
+      // 서로게이트 쌍이 잘리지 않도록 코드 포인트 단위로 자른다.
+      snippet: Array.from(best.firstHit.text).slice(0, 80).join(""),
       segmentNumber: best.session.segmentNumber,
     };
   }

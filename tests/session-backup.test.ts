@@ -149,11 +149,41 @@ describe("session backup helpers", () => {
     expect(buildSessionBackupFilename(exportedAt)).toBe(
       "assembly_subtitle_backup_20260312_123045.json",
     );
-    expect(buildSessionBackupPartFilename(exportedAt, 1, 2)).toBe(
-      "assembly_subtitle_backup_20260312_123045_part01of02.json",
+    expect(
+      buildSessionBackupPartFilename(
+        exportedAt,
+        "20260312T123045_abcdef12",
+        1,
+        2,
+      ),
+    ).toBe(
+      "assembly_subtitle_backup_20260312_123045_part01of02_gabcdef12.json",
     );
-    expect(buildSessionBackupPartFilename(exportedAt, 2, 2)).toBe(
-      "assembly_subtitle_backup_20260312_123045_part02of02.json",
+    expect(
+      buildSessionBackupPartFilename(
+        exportedAt,
+        "20260312T123045_abcdef12",
+        2,
+        2,
+      ),
+    ).toBe(
+      "assembly_subtitle_backup_20260312_123045_part02of02_gabcdef12.json",
+    );
+    // 같은 시각이라도 그룹이 다르면 파일명이 달라진다.
+    expect(
+      buildSessionBackupPartFilename(
+        exportedAt,
+        "20260312T123045_12345678",
+        1,
+        2,
+      ),
+    ).not.toBe(
+      buildSessionBackupPartFilename(
+        exportedAt,
+        "20260312T123045_abcdef12",
+        1,
+        2,
+      ),
     );
   });
 

@@ -29,6 +29,33 @@ import {
 export const QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES = 3;
 
 /** 종료 복구 큐 enqueue/list/clear (단일 책임: durable 큐 연산). */
+async function readQueuedAttemptsForEnqueue(
+  sessionId: string,
+): Promise<number> {
+  let attempts = 0;
+  const memory = memoryQueuedRecords.get(sessionId);
+  if (memory) {
+    attempts = Math.max(attempts, memory.failedAttempts);
+  }
+  if (!hasChromeStorageLocal()) {
+    return attempts;
+  }
+  try {
+    const snapshot = await chrome.storage.local.get(
+      getQueuedRecordStorageKey(sessionId),
+    );
+    const stored = sanitizeQueuedRecord(
+      snapshot[getQueuedRecordStorageKey(sessionId)],
+    );
+    if (stored) {
+      attempts = Math.max(attempts, stored.failedAttempts);
+    }
+  } catch {
+    // best-effort: 메모리 카운터는 유지한다.
+  }
+  return attempts;
+}
+
 export async function queueExitPersistRecord(
   record: SessionRecord,
 ): Promise<void> {
@@ -40,12 +67,15 @@ export async function queueExitPersistRecord(
     return;
   }
 
+  // 같은 세션의 재큐는 실패 카운터를 유지한다. 탭 종료 때마다 스냅샷 시각이
+  // 새로워져도 저장 실패 자체는 이어지므로, 0으로 되돌리면 poison record가
+  // dead-letter에 절대 도달하지 못한다. 스냅샷 내용은 새 것으로 교체한다.
+  const preservedAttempts = await readQueuedAttemptsForEnqueue(record.id);
   const nextRecord: QueuedExitPersistRecord = {
     sessionId: record.id,
     queuedAt: new Date().toISOString(),
     record: cloneSessionRecord(record),
-    // 새 종료 스냅샷은 재시도 카운터를 초기화한다.
-    failedAttempts: 0,
+    failedAttempts: preservedAttempts,
   };
   memoryQueuedRecords.set(record.id, cloneQueuedRecord(nextRecord));
 

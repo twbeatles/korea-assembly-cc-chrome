@@ -316,6 +316,30 @@ describe("persist recovery", () => {
     expect(listed[0]?.failedAttempts).toBe(0);
   });
 
+  it("preserves failure attempts when the same session is re-queued", async () => {
+    await queueExitPersistRecord(
+      buildSession("session_reattempt", "2026-03-10T09:00:01.000Z", "older"),
+    );
+    const attempted = (await listQueuedExitPersistRecords()).find(
+      (record) => record.sessionId === "session_reattempt",
+    );
+    expect(attempted).toBeDefined();
+
+    expect(await recordQueuedReplayFailureForRecord(attempted!)).toBe(1);
+    expect(await recordQueuedReplayFailureForRecord(attempted!)).toBe(2);
+
+    // 탭 종료로 같은 세션이 다시 큐에 들어와도(스냅샷 시각은 새로워진다)
+    // 누적 실패 횟수는 유지되어야 dead-letter에 도달할 수 있다.
+    await queueExitPersistRecord(
+      buildSession("session_reattempt", "2026-03-10T09:00:09.000Z", "newer"),
+    );
+
+    const listed = await listQueuedExitPersistRecords();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.record.title).toBe("newer");
+    expect(listed[0]?.failedAttempts).toBe(2);
+  });
+
   it("clears only queued revisions up to the processed snapshot", async () => {
     await queueExitPersistRecord(
       buildSession("session_upto", "2026-03-10T09:00:01.000Z", "older"),

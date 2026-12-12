@@ -318,11 +318,12 @@ node scripts/package-release.mjs --version 1.1.0 --overwrite  # 지정 버전으
 
 ## 11. 릴리스 노트
 
-### 다음 묶음 (미배포, 기준 main `cfc84f1` 이후)
+### 1.0.18 소스 후속 수정 (2026-12-12)
 
-- [개선 계획 A1–A8](PROJECT_ENHANCEMENT_PLAN.md) 구현 묶음. 버전은 1.0.18 유지.
+- [개선 계획 A1–A8](PROJECT_ENHANCEMENT_PLAN.md) 구현 + [감사 Round 4](PROJECT_AUDIT.md) 지적 7건 대응 묶음. 버전은 1.0.18 유지.
 - 종료 큐 리비전 계약(A1), Options 복구 재시도(A2), 검색 hit 이동(A3), 기록 열기 deep-link(A4), 복수 JSON·분할 백업(A5), 합성 검색 기준선(A6), 검색 디바운스·중단·메타데이터 스캔(A7), 안내 정리(A8).
-- 검증: `npm run typecheck`(TS7), `vitest run`(전체), `npm run bench:history-search`(합성 기준선 대비 p50 −33%, p95 −68%). 결과는 [PROGRESS_NOTES](PROGRESS_NOTES.md).
+- 감사 대응: replay 저장의 신구 재확인(merge 유실 방지), 재큐 시 실패 카운터 유지, 파트 파일명 groupId, 가져오기 합계 100 MiB 상한, 목록 메타데이터 조회, hit 스니펫 코드포인트 절단, KST 타임존 로컬 스크립트(`npm run test:timezone`), History 검색·deep-link·분할 누락 E2E.
+- 검증: `npm run typecheck`(TS7 + TS6), `eslint`(경고 0), `prettier --check`, `vitest run` 99파일 756건, `check:version`, `check:depsync`, `bench:history-search`(p50 62.85ms / p95 75.19ms / 통과율 1.0), `npm run build`, E2E(`test:e2e:extension`, headless Chromium) 통과. 결과는 [PROGRESS_NOTES](PROGRESS_NOTES.md).
 
 ### 1.0.18 소스 후속 수정 (2026-12-10)
 

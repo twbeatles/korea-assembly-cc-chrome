@@ -685,6 +685,34 @@ describe("history app", () => {
     await screen.findByText(/JSON 가져오기를 완료했습니다. 추가 2건/);
   });
 
+  it("refuses an import batch over the aggregate size limit before reading", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+
+    const bigFileOne = {
+      name: "big_part01of02.json",
+      size: 60 * 1024 * 1024,
+      text: vi.fn(async () => "{}"),
+    };
+    const bigFileTwo = {
+      name: "big_part02of02.json",
+      size: 60 * 1024 * 1024,
+      text: vi.fn(async () => "{}"),
+    };
+    const importInput = document.querySelector(
+      ".hidden-file-input",
+    ) as HTMLInputElement | null;
+    expect(importInput).not.toBeNull();
+    fireEvent.change(importInput!, {
+      target: { files: [bigFileOne, bigFileTwo] },
+    });
+
+    await screen.findByText(/가져올 파일 합계가 100 MiB를 넘습니다/);
+    expect(bigFileOne.text).not.toHaveBeenCalled();
+    expect(bigFileTwo.text).not.toHaveBeenCalled();
+    expect(sessionStoreMocks.importSessionRecords).not.toHaveBeenCalled();
+  });
+
   it("imports the readable parts and names the broken file", async () => {
     sessionStoreMocks.importSessionRecords.mockResolvedValue({
       addedCount: 1,
