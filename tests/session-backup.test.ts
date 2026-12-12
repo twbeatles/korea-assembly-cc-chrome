@@ -145,7 +145,7 @@ describe("session backup helpers", () => {
   });
 
   it("builds distinct part filenames for a split group", () => {
-    const exportedAt = new Date("2026-03-12T12:30:45.000Z");
+    const exportedAt = new Date(2026, 2, 12, 12, 30, 45);
     expect(buildSessionBackupFilename(exportedAt)).toBe(
       "assembly_subtitle_backup_20260312_123045.json",
     );
