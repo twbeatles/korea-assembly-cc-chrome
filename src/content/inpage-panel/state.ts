@@ -17,6 +17,7 @@ export function buildInPagePanelState(
     livePreviewText: string;
     liveRows: LivePanelRow[];
     canClearSession: boolean;
+    canOpenLastStoppedHistory?: boolean;
   },
 ): InPagePanelState {
   return {
@@ -41,6 +42,7 @@ export function buildInPagePanelState(
     notice: options.notice,
     hasPersistableContent: snapshot.hasPersistableContent,
     canClearSession: options.canClearSession,
+    canOpenLastStoppedHistory: options.canOpenLastStoppedHistory === true,
     showNotice: options.showNotice,
     canHighlightLatestEntry: snapshot.recentEntries.some(
       (entry) => !entry.highlighted,

@@ -1,6 +1,13 @@
 /** session-store 공개 API 배럴 */
 export { SESSION_NOTE_MAX_LENGTH } from "./normalize";
 export {
+  SearchSupersededError,
+  readSearchEpoch,
+  bumpSearchEpoch,
+  throwIfSearchSuperseded,
+  resetSearchEpochForTests,
+} from "./public-api";
+export {
   saveSession,
   updateRunningSession,
   upsertSessionRecord,
@@ -11,6 +18,8 @@ export {
   loadSessionsByIds,
   getSessionLibraryOverview,
   buildSessionLibraryBackupExport,
+  buildSessionLibraryBackupPartExports,
+  buildSessionLineageSummaries,
   listSessions,
   listSessionLineageSegments,
   listSessionsPage,

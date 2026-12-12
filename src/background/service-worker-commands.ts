@@ -1,5 +1,9 @@
 import type { ExportFormat, SessionRecord } from "../core/subtitle-models";
-import type { ExportPayload, SessionExportOptions } from "../storage/types";
+import type {
+  ExportPayload,
+  PersistReplaySummary,
+  SessionExportOptions,
+} from "../storage/types";
 import type {
   BackgroundCommandMessage,
   BackgroundCommandResponse,
@@ -203,7 +207,11 @@ export interface BackgroundCommandDependencies {
     content: string,
     mimeType: string,
   ) => Promise<number>;
-  openHistoryPage: () => Promise<void>;
+  retryPersistReplay?: () => Promise<PersistReplaySummary>;
+  openHistoryPage: (target?: {
+    lineageId?: string;
+    sessionId?: string;
+  }) => Promise<void>;
   openOptionsPage: () => Promise<void>;
   openSidePanel?: (tabId?: number) => Promise<void>;
   openDiagnosticsPage: (tabId?: number) => Promise<void>;
@@ -227,6 +235,7 @@ export function isBackgroundCommandMessage(
     type === "DOWNLOAD_REQUEST" ||
     type === "DOWNLOAD_SESSION_EXPORT" ||
     type === "DOWNLOAD_SESSION_LINEAGE_EXPORT" ||
+    type === "RETRY_PERSIST_REPLAY" ||
     type === "OPEN_HISTORY_PAGE" ||
     type === "OPEN_OPTIONS_PAGE" ||
     type === "OPEN_SIDE_PANEL" ||
@@ -401,9 +410,31 @@ export async function handleBackgroundCommand(
       );
       return { ok: true, downloadId };
     }
-    case "OPEN_HISTORY_PAGE":
-      await dependencies.openHistoryPage();
+    case "RETRY_PERSIST_REPLAY": {
+      if (!dependencies.retryPersistReplay) {
+        return { ok: false, error: "복구 재시도 경로를 사용할 수 없습니다." };
+      }
+      const replaySummary = await dependencies.retryPersistReplay();
+      return { ok: true, replaySummary };
+    }
+    case "OPEN_HISTORY_PAGE": {
+      const lineageId =
+        typeof message.lineageId === "string" &&
+        message.lineageId.trim().length > 0 &&
+        message.lineageId.length <= 256
+          ? message.lineageId
+          : undefined;
+      const sessionId =
+        typeof message.sessionId === "string" &&
+        message.sessionId.trim().length > 0 &&
+        message.sessionId.length <= 256
+          ? message.sessionId
+          : undefined;
+      await dependencies.openHistoryPage(
+        lineageId || sessionId ? { lineageId, sessionId } : undefined,
+      );
       return { ok: true };
+    }
     case "OPEN_OPTIONS_PAGE":
       await dependencies.openOptionsPage();
       return { ok: true };

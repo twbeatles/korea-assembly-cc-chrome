@@ -1,4 +1,7 @@
-import { type SessionRecord } from "../../../../../core/subtitle-models";
+import {
+  resolveSessionLineageId,
+  type SessionRecord,
+} from "../../../../../core/subtitle-models";
 
 import {
   applyPersistSuccess,
@@ -78,6 +81,7 @@ export async function persistStoppedSession(
       await deletePersistedSession(ctx, record.id);
       ctx.failedStoppedSessionGuard = clearFailedStoppedSessionGuard();
       ctx.state.lastPersistedAt = null;
+      ctx.lastStoppedHistoryTarget = null;
     } catch (error) {
       reportRuntimeError(ctx, "빈 종료 세션 정리에 실패했습니다.", error);
     }
@@ -88,9 +92,15 @@ export async function persistStoppedSession(
     const saved = await persistSessionRecord(ctx, record);
     ctx.failedStoppedSessionGuard = clearFailedStoppedSessionGuard();
     ctx.state = applyPersistSuccess(ctx.state, saved.updatedAt);
+    ctx.lastStoppedHistoryTarget = {
+      lineageId: resolveSessionLineageId(saved.id, saved.lineageId),
+      sessionId: saved.id,
+    };
     setPanelNotice(ctx, "모든 자막을 저장했습니다.");
   } catch (error) {
     ctx.failedStoppedSessionGuard = rememberFailedStoppedSession(record, error);
+    // 저장에 실패한 종료 세션은 아직 복구 큐에만 있으므로 상세 이동을 제공하지 않는다.
+    ctx.lastStoppedHistoryTarget = null;
     // The in-memory discard guard cannot survive a closed tab. Preserve a
     // stopped snapshot for startup replay whenever Chrome storage still works.
     try {

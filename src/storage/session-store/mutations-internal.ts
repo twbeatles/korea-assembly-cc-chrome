@@ -246,6 +246,7 @@ async function writeSessionRecordUnlocked(
     captureSnapshot?: boolean;
     editedMetadata?: EditableMetadataField[];
     preflight?: () => Promise<void>;
+    clearQueuedUpToUpdatedAt?: string;
   } = {},
 ): Promise<SessionRecord> {
   if (hasExtensionContextInvalidated()) {
@@ -308,7 +309,7 @@ async function writeSessionRecordUnlocked(
     }
     await clearQueuedExitPersistRecordsUpTo(
       indexedDbResult.value.id,
-      indexedDbResult.value.updatedAt,
+      options.clearQueuedUpToUpdatedAt ?? indexedDbResult.value.updatedAt,
     );
     if (notifyRevision) {
       await bumpSessionLibraryRevision();
@@ -338,7 +339,7 @@ async function writeSessionRecordUnlocked(
   );
   await clearQueuedExitPersistRecordsUpTo(
     savedFallbackRecord.id,
-    savedFallbackRecord.updatedAt,
+    options.clearQueuedUpToUpdatedAt ?? savedFallbackRecord.updatedAt,
   );
   if (notifyRevision) {
     await bumpSessionLibraryRevision();
@@ -362,6 +363,12 @@ export interface WriteSessionRecordOptions {
    * 내부 큐를 생략한다. (중첩 큐 deadlock 방지)
    */
   enqueue?: boolean;
+  /**
+   * 저장 후 종료 큐를 정리할 때 저장본 updatedAt 대신 사용할 기준 리비전.
+   * replay 처럼 읽은 스냅샷만 정리하고 도중 적재된 최신본을 보존할 때 지정한다.
+   * 미지정 시 저장본 updatedAt 까지 정리하는 기존 동작을 유지한다.
+   */
+  clearQueuedUpToUpdatedAt?: string;
 }
 
 /**

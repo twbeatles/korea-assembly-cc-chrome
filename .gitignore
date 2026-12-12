@@ -139,3 +139,8 @@ korea-assembly-cc-chrome.zip
 /*.vtt
 backup_*.json
 /assembly_subtitle_backup_*.json
+
+# -----------------------------------------------------------------------------
+# Synthetic benchmark artifacts (regenerate: npm run bench:history-search)
+# -----------------------------------------------------------------------------
+/bench-results/

@@ -23,6 +23,7 @@ import type {
 import { getCaptureStatusLabel } from "../../shared/ui-labels";
 import {
   createEmptyPersistReplayDiagnostics,
+  listQueuedExitPersistRecords,
   readPersistReplayDiagnostics,
 } from "../../storage/persist-recovery";
 import {
@@ -81,6 +82,11 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<StatusSnapshot | null>(null);
   const [persistReplayDiagnostics, setPersistReplayDiagnostics] =
     useState<PersistReplayDiagnostics>(createEmptyPersistReplayDiagnostics());
+  const [queuedExitCount, setQueuedExitCount] = useState<number | null>(null);
+  const [isRetryingReplay, setIsRetryingReplay] = useState(false);
+  const [replayRetryMessage, setReplayRetryMessage] = useState<string | null>(
+    null,
+  );
   const [diagnosticsMessage, setDiagnosticsMessage] = useState(
     "현재 탭의 수집 상태를 확인하고 있습니다.",
   );
@@ -149,6 +155,19 @@ export default function App() {
           return;
         }
         setPersistReplayDiagnostics(createEmptyPersistReplayDiagnostics());
+      });
+    void listQueuedExitPersistRecords()
+      .then((records) => {
+        if (!active) {
+          return;
+        }
+        setQueuedExitCount(records.length);
+      })
+      .catch(() => {
+        if (!active) {
+          return;
+        }
+        setQueuedExitCount(null);
       });
 
     return () => {
@@ -694,6 +713,40 @@ export default function App() {
     setDiagnosticsReloadToken((current) => current + 1);
   };
 
+  const handleReplayRetry = (): void => {
+    if (isRetryingReplay) {
+      return;
+    }
+    setIsRetryingReplay(true);
+    setReplayRetryMessage("저장 복구를 다시 시도하고 있습니다.");
+    void sendRuntimeMessage({ type: "RETRY_PERSIST_REPLAY" })
+      .then((response) => {
+        if (response.ok) {
+          const summary = response.replaySummary;
+          setReplayRetryMessage(
+            summary
+              ? `복구 재시도 완료: ${summary.replayedCount}건 복구, ${summary.failedCount}건 실패, ${summary.skippedCount}건 건너뜀.`
+              : "복구 재시도를 완료했습니다.",
+          );
+          setDiagnosticsReloadToken((current) => current + 1);
+        } else {
+          setReplayRetryMessage(
+            `복구 재시도에 실패했습니다: ${response.error}`,
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        setReplayRetryMessage(
+          error instanceof Error
+            ? `복구 재시도에 실패했습니다: ${error.message}`
+            : "복구 재시도에 실패했습니다.",
+        );
+      })
+      .finally(() => {
+        setIsRetryingReplay(false);
+      });
+  };
+
   if (!settings || !numberDrafts) {
     return <main className="options-shell">설정을 불러오는 중입니다.</main>;
   }
@@ -885,6 +938,12 @@ export default function App() {
                   건
                 </strong>
               </div>
+              <div className="meta-row">
+                <span>대기 중인 복구</span>
+                <strong>
+                  {queuedExitCount === null ? "-" : `${queuedExitCount}건`}
+                </strong>
+              </div>
               {persistReplayDiagnostics.lastReplayDeadLetterSessionIds.length >
                 0 && (
                 <div className="meta-row">
@@ -929,6 +988,18 @@ export default function App() {
                   <strong>{row.value}</strong>
                 </div>
               ))}
+            </div>
+            <div className="retry-row">
+              <button
+                type="button"
+                onClick={handleReplayRetry}
+                disabled={isRetryingReplay || queuedExitCount === 0}
+              >
+                {isRetryingReplay ? "복구 재시도 중..." : "복구 다시 시도"}
+              </button>
+              {replayRetryMessage ? (
+                <p className="retry-message">{replayRetryMessage}</p>
+              ) : null}
             </div>
           </section>
 

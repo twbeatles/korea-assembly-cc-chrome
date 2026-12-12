@@ -16,6 +16,7 @@ export const UI_TEXT = {
   clearSession: "화면 비우기",
   saveSession: "지금 저장",
   openHistory: "저장된 기록",
+  openLastStoppedHistory: "이 회의 기록 열기",
   openOptions: "환경 설정",
   openDiagnostics: "상태 확인",
   openPanel: "페이지 패널 열기",

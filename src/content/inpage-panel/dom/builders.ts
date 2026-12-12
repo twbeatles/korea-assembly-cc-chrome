@@ -34,6 +34,7 @@ export interface InPagePanelElements {
   clearButton: HTMLButtonElement;
   highlightLatestButton: HTMLButtonElement;
   rolloverButton: HTMLButtonElement;
+  openLastStoppedHistoryButton: HTMLButtonElement;
   exportButtons: HTMLButtonElement[];
   speakerHighlightToggle: HTMLInputElement;
   exportSpeakerToggle: HTMLInputElement;
@@ -394,6 +395,10 @@ export function createInPagePanelElements(
     UI_TEXT.openHistory,
     actions.onOpenHistory,
   );
+  const openLastStoppedHistoryButton = createButton(
+    UI_TEXT.openLastStoppedHistory,
+    actions.onOpenLastStoppedHistory,
+  );
   const optionsButton = createButton(
     UI_TEXT.openOptions,
     actions.onOpenOptions,
@@ -402,7 +407,12 @@ export function createInPagePanelElements(
     UI_TEXT.openDiagnostics,
     actions.onOpenDiagnostics,
   );
-  footer.append(historyButton, diagnosticsButton, optionsButton);
+  footer.append(
+    historyButton,
+    openLastStoppedHistoryButton,
+    diagnosticsButton,
+    optionsButton,
+  );
 
   const panelScroll = document.createElement("div");
   panelScroll.className = "panel-scroll";
@@ -436,6 +446,7 @@ export function createInPagePanelElements(
     clearButton,
     highlightLatestButton,
     rolloverButton,
+    openLastStoppedHistoryButton,
     exportButtons,
     speakerHighlightToggle,
     exportSpeakerToggle,

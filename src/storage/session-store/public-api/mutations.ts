@@ -173,6 +173,10 @@ export const LIVE_CAPTURE_STRUCTURAL_EDIT_ERROR =
 
 export async function saveSession(
   session: SessionRecord,
+  options: {
+    clearQueuedUpToUpdatedAt?: string;
+    preserveTimestamps?: boolean;
+  } = {},
 ): Promise<SessionRecord> {
   if (hasExtensionContextInvalidated()) {
     throw createExtensionContextInvalidatedError();
@@ -189,11 +193,15 @@ export async function saveSession(
         },
         {
           forceStatus: session.status === "running" ? "saved" : session.status,
+          preserveTimestamps: options.preserveTimestamps ?? false,
         },
       );
       return mergeCaptureSnapshotWithStoredEdits(normalized, latest);
     },
-    { captureSnapshot: true },
+    {
+      captureSnapshot: true,
+      clearQueuedUpToUpdatedAt: options.clearQueuedUpToUpdatedAt,
+    },
   );
 }
 

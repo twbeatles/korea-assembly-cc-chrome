@@ -561,8 +561,88 @@ describe("service worker command helpers", () => {
     expect(toDataUrl).not.toHaveBeenCalled();
   });
 
+  it("retries persist replay through the background command", async () => {
+    const retryPersistReplay = vi.fn(async () => ({
+      queuedCount: 1,
+      replayedCount: 1,
+      skippedCount: 0,
+      failedCount: 0,
+    }));
+    const dependencies = { ...createDependencies(), retryPersistReplay };
+
+    const response = await handleBackgroundCommand(
+      { type: "RETRY_PERSIST_REPLAY" },
+      ownSender(),
+      dependencies,
+    );
+
+    expect(retryPersistReplay).toHaveBeenCalledTimes(1);
+    expect(response).toEqual({
+      ok: true,
+      replaySummary: {
+        queuedCount: 1,
+        replayedCount: 1,
+        skippedCount: 0,
+        failedCount: 0,
+      },
+    });
+  });
+
+  it("forwards history deep-link targets to the opener", async () => {
+    const openHistoryPage = vi.fn(async () => undefined);
+    const dependencies = { ...createDependencies(), openHistoryPage };
+
+    const response = await handleBackgroundCommand(
+      {
+        type: "OPEN_HISTORY_PAGE",
+        lineageId: "lineage_stop",
+        sessionId: "session_stop_seg2",
+      },
+      ownSender(),
+      dependencies,
+    );
+
+    expect(response).toEqual({ ok: true });
+    expect(openHistoryPage).toHaveBeenCalledWith({
+      lineageId: "lineage_stop",
+      sessionId: "session_stop_seg2",
+    });
+  });
+
+  it("opens plain history when deep-link targets are invalid", async () => {
+    const openHistoryPage = vi.fn(async () => undefined);
+    const dependencies = { ...createDependencies(), openHistoryPage };
+
+    const response = await handleBackgroundCommand(
+      {
+        type: "OPEN_HISTORY_PAGE",
+        lineageId: "   ",
+        sessionId: 42,
+      } as unknown as BackgroundCommandMessage,
+      ownSender(),
+      dependencies,
+    );
+
+    expect(response).toEqual({ ok: true });
+    expect(openHistoryPage).toHaveBeenCalledWith(undefined);
+  });
+
+  it("rejects persist replay retry when the retry path is unavailable", async () => {
+    const response = await handleBackgroundCommand(
+      { type: "RETRY_PERSIST_REPLAY" },
+      ownSender(),
+      createDependencies(),
+    );
+
+    expect(response).toEqual({
+      ok: false,
+      error: "복구 재시도 경로를 사용할 수 없습니다.",
+    });
+  });
+
   it("accepts the known background command payload union", () => {
     const commands: BackgroundCommandMessage[] = [
+      { type: "RETRY_PERSIST_REPLAY" },
       { type: "OPEN_HISTORY_PAGE" },
       { type: "OPEN_OPTIONS_PAGE" },
       { type: "OPEN_DIAGNOSTICS_PAGE", tabId: 5 },

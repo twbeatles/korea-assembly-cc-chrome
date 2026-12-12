@@ -37,6 +37,8 @@ export interface InPagePanelState {
   notice: string;
   hasPersistableContent: boolean;
   canClearSession: boolean;
+  /** 정상 종료 저장된 회의로 바로 이동할 수 있으면 true. */
+  canOpenLastStoppedHistory: boolean;
   showNotice: boolean;
   canHighlightLatestEntry: boolean;
 }
@@ -51,6 +53,7 @@ export interface InPagePanelActions {
   onExport: (format: ExportFormat) => void;
   onCopyRecent: () => void;
   onOpenHistory: () => void;
+  onOpenLastStoppedHistory: () => void;
   onOpenOptions: () => void;
   onOpenDiagnostics: () => void;
   onExpand: () => void;

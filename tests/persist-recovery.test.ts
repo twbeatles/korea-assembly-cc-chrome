@@ -9,6 +9,7 @@ import {
   markSessionDeleted,
   queueExitPersistRecord,
   recordPageExitPersistAttempt,
+  recordQueuedReplayFailureForRecord,
   readPersistReplayDiagnostics,
   recoverOrphanedExitPersistRecords,
   resetPersistRecoveryMemoryForTests,
@@ -291,6 +292,51 @@ describe("persist recovery", () => {
       "session_indexed_live",
       "session_orphan",
     ]);
+  });
+
+  it("does not charge an older replay failure to a newer queued snapshot", async () => {
+    await queueExitPersistRecord(
+      buildSession("session_failure_race", "2026-03-10T09:00:01.000Z", "older"),
+    );
+    const attempted = (await listQueuedExitPersistRecords()).find(
+      (record) => record.sessionId === "session_failure_race",
+    );
+    expect(attempted).toBeDefined();
+
+    await queueExitPersistRecord(
+      buildSession("session_failure_race", "2026-03-10T09:00:05.000Z", "newer"),
+    );
+
+    const attempts = await recordQueuedReplayFailureForRecord(attempted!);
+    expect(attempts).toBe(0);
+
+    const listed = await listQueuedExitPersistRecords();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.record.title).toBe("newer");
+    expect(listed[0]?.failedAttempts).toBe(0);
+  });
+
+  it("clears only queued revisions up to the processed snapshot", async () => {
+    await queueExitPersistRecord(
+      buildSession("session_upto", "2026-03-10T09:00:01.000Z", "older"),
+    );
+    await queueExitPersistRecord(
+      buildSession("session_upto", "2026-03-10T09:00:05.000Z", "newer"),
+    );
+
+    await clearQueuedExitPersistRecordsUpTo(
+      "session_upto",
+      "2026-03-10T09:00:01.000Z",
+    );
+    const kept = await listQueuedExitPersistRecords();
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.record.title).toBe("newer");
+
+    await clearQueuedExitPersistRecordsUpTo(
+      "session_upto",
+      "2026-03-10T09:00:05.000Z",
+    );
+    expect(await listQueuedExitPersistRecords()).toEqual([]);
   });
 
   it("records the last page-exit persist attempt and error detail", async () => {

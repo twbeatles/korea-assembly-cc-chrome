@@ -92,6 +92,7 @@ describe("modern web guidance improvements", () => {
     const { container } = render(
       <SessionListPanel
         pageLineages={[lineage]}
+        searchHits={{}}
         totalSessionCount={1}
         checkedIds={[]}
         checkedIdSet={new Set()}

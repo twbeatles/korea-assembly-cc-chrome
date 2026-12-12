@@ -33,16 +33,17 @@ import {
 } from "../../../core/subtitle-models";
 import {
   addReplayDeadLetterSession,
-  clearQueuedExitPersistRecord,
   clearQueuedExitPersistRecordsUpTo,
   isSessionDeleted,
   listQueuedExitPersistRecords,
   QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES,
   readPersistReplayDeadLetterSessionIds,
   recoverOrphanedExitPersistRecords,
-  recordQueuedReplayFailure,
+  recordQueuedReplayFailureForRecord,
+  removeReplayDeadLetterSession,
   resetPersistRecoveryStateForTests,
 } from "../../persist-recovery";
+import { resetSearchEpochForTests } from "../search-epoch";
 import {
   createExtensionContextInvalidatedError,
   hasExtensionContextInvalidated,
@@ -65,6 +66,7 @@ import type {
   ImportSessionRecordsOptions,
   LibraryBackupExport,
   PersistReplaySummary,
+  ReplayQueuedExitPersistOptions,
   SessionExportOptions,
   SessionContentPatch,
   SessionMetadataPatch,
@@ -170,17 +172,26 @@ import {
 import { loadSession } from "../load-session";
 import { saveSession } from "./mutations";
 
-export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySummary> {
+export async function replayQueuedExitPersistRecords(
+  options: ReplayQueuedExitPersistOptions = {},
+): Promise<PersistReplaySummary> {
   await recoverOrphanedExitPersistRecords().catch(() => {
     // 고아 복구 실패해도 기존 인덱스 기준으로 replay 를 시도한다.
   });
   const deadLetterSessionIds = new Set(
     await readPersistReplayDeadLetterSessionIds().catch(() => [] as string[]),
   );
-  const queuedRecords = (await listQueuedExitPersistRecords()).sort(
+  const sortedRecords = (await listQueuedExitPersistRecords()).sort(
     (left, right) =>
       left.record.updatedAt.localeCompare(right.record.updatedAt),
   );
+  const limit =
+    typeof options.limit === "number" &&
+    Number.isFinite(options.limit) &&
+    options.limit > 0
+      ? Math.floor(options.limit)
+      : sortedRecords.length;
+  const queuedRecords = sortedRecords.slice(0, limit);
   let replayedCount = 0;
   let skippedCount = 0;
   let failedCount = 0;
@@ -188,7 +199,10 @@ export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySum
   for (const queuedRecord of queuedRecords) {
     // 재시도 중단된 항목은 저장 시도를 반복하지 않고 건너뛴다. 항목 자체는
     // 수동 복구를 위해 큐에 보존한다.
-    if (deadLetterSessionIds.has(queuedRecord.sessionId)) {
+    if (
+      !options.includeDeadLetter &&
+      deadLetterSessionIds.has(queuedRecord.sessionId)
+    ) {
       skippedCount += 1;
       continue;
     }
@@ -200,17 +214,40 @@ export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySum
           0
       ) {
         skippedCount += 1;
-        await clearQueuedExitPersistRecord(queuedRecord.sessionId);
+        // 읽은 리비전까지만 정리해 도중 적재된 최신 스냅샷을 보존한다.
+        await clearQueuedExitPersistRecordsUpTo(
+          queuedRecord.sessionId,
+          queuedRecord.record.updatedAt,
+        );
         continue;
       }
 
-      await saveSession(queuedRecord.record);
+      await saveSession(queuedRecord.record, {
+        // 저장본 스탬프(now) 대신 읽은 스냅샷 리비전까지만 정리해
+        // 저장 도중 적재된 최신 스냅샷을 보존한다.
+        clearQueuedUpToUpdatedAt: queuedRecord.record.updatedAt,
+        // 스냅샷의 updatedAt을 그대로 저장해야 후속 스냅샷과
+        // DB 기록의 신구 판단이 내용 순서와 일치한다.
+        preserveTimestamps: true,
+      });
       replayedCount += 1;
-      await clearQueuedExitPersistRecord(queuedRecord.sessionId);
+      if (deadLetterSessionIds.has(queuedRecord.sessionId)) {
+        deadLetterSessionIds.delete(queuedRecord.sessionId);
+        await removeReplayDeadLetterSession(queuedRecord.sessionId).catch(
+          () => {
+            // best-effort: 다음 replay에서 다시 해제한다.
+          },
+        );
+      }
+      // 저장 성공 후에도 같은 리비전까지만 정리한다.
+      await clearQueuedExitPersistRecordsUpTo(
+        queuedRecord.sessionId,
+        queuedRecord.record.updatedAt,
+      );
     } catch (error) {
       failedCount += 1;
-      const attempts = await recordQueuedReplayFailure(
-        queuedRecord.sessionId,
+      const attempts = await recordQueuedReplayFailureForRecord(
+        queuedRecord,
       ).catch(() => 0);
       if (attempts >= QUEUED_EXIT_PERSIST_DEAD_LETTER_AFTER_FAILURES) {
         deadLetterSessionIds.add(queuedRecord.sessionId);
@@ -226,7 +263,7 @@ export async function replayQueuedExitPersistRecords(): Promise<PersistReplaySum
   }
 
   return {
-    queuedCount: queuedRecords.length,
+    queuedCount: sortedRecords.length,
     replayedCount,
     skippedCount,
     failedCount,
@@ -434,6 +471,7 @@ export async function closeOrphanedRunningSessions(
 export async function resetSessionStoreForTests(): Promise<void> {
   memoryFallbackStore.clear();
   resetSessionWriteQueuesForTests();
+  resetSearchEpochForTests();
   resetExtensionContextInvalidationForTests();
   await clearChromeFallbackRecordsForTests();
   await resetPersistRecoveryStateForTests();

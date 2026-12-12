@@ -112,6 +112,7 @@ import {
   createCancelledImportError,
   logStoreError,
 } from "../utils";
+import { bumpSearchEpoch } from "../search-epoch";
 import {
   toIndexedDbRecord,
   writeChunkedSessionRecord,
@@ -284,6 +285,7 @@ export async function importSessionRecords(
 
   if (addedCount > 0 || updatedCount > 0) {
     await bumpSessionLibraryRevision();
+    bumpSearchEpoch();
   }
 
   return {

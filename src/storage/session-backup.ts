@@ -420,6 +420,98 @@ export function buildSessionBackupFilename(exportedAt = new Date()): string {
   return `assembly_subtitle_backup_${year}${month}${date}_${hours}${minutes}${seconds}.json`;
 }
 
+export function buildSessionBackupPartFilename(
+  exportedAt: Date,
+  part: number,
+  total: number,
+): string {
+  const base = buildSessionBackupFilename(exportedAt).replace(/\.json$/, "");
+  const width = Math.max(2, String(total).length);
+  return `${base}_part${String(part).padStart(width, "0")}of${String(total).padStart(width, "0")}.json`;
+}
+
+function isBackupSplitInfoLike(value: unknown): boolean {
+  if (!isRecordLike(value)) {
+    return false;
+  }
+  const groupId = value.groupId;
+  const part = Number(value.part);
+  const total = Number(value.total);
+  return (
+    typeof groupId === "string" &&
+    groupId.trim().length > 0 &&
+    Number.isInteger(part) &&
+    part >= 1 &&
+    Number.isInteger(total) &&
+    total >= part
+  );
+}
+
+export interface ParsedBackupSplitInfo {
+  groupId: string;
+  part: number;
+  total: number;
+}
+
+function toSplitInfo(record: Record<string, unknown>): ParsedBackupSplitInfo {
+  return {
+    groupId: (record.groupId as string).trim(),
+    part: Number(record.part),
+    total: Number(record.total),
+  };
+}
+
+/**
+ * 분할 백업 파트 표시를 읽는다. 번들 전체·split 객체 모두 받는다.
+ * 단일 파일·구버전·형식 오류면 null.
+ */
+export function extractBackupSplitInfo(
+  value: unknown,
+): ParsedBackupSplitInfo | null {
+  if (isRecordLike(value) && "split" in value) {
+    return isBackupSplitInfoLike(value.split)
+      ? toSplitInfo(value.split as Record<string, unknown>)
+      : null;
+  }
+  return isBackupSplitInfoLike(value)
+    ? toSplitInfo(value as Record<string, unknown>)
+    : null;
+}
+
+export interface BackupSplitGroupSummary {
+  groupId: string;
+  total: number;
+  parts: number[];
+  complete: boolean;
+}
+
+/** 같은 그룹의 확인된 파트 번호를 모아 누락 여부를 판단한다. */
+export function summarizeBackupSplitGroups(
+  infos: ParsedBackupSplitInfo[],
+): BackupSplitGroupSummary[] {
+  const byGroup = new Map<string, { total: number; parts: Set<number> }>();
+  for (const info of infos) {
+    const group = byGroup.get(info.groupId) ?? {
+      total: info.total,
+      parts: new Set<number>(),
+    };
+    group.total = Math.max(group.total, info.total);
+    group.parts.add(info.part);
+    byGroup.set(info.groupId, group);
+  }
+  return [...byGroup.entries()].map(([groupId, group]) => {
+    const parts = [...group.parts].sort((left, right) => left - right);
+    return {
+      groupId,
+      total: group.total,
+      parts,
+      complete:
+        parts.length >= group.total &&
+        parts.every((part, index) => part === index + 1),
+    };
+  });
+}
+
 export function parseSessionImportPayload(
   value: unknown,
 ): ParsedSessionImportPayload {

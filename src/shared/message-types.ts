@@ -6,7 +6,7 @@ import type {
   SubtitleEntry,
 } from "../core/subtitle-models";
 import type { CaptureMode } from "../core/live-capture";
-import type { ExtensionSettings } from "../storage/types";
+import type { ExtensionSettings, PersistReplaySummary } from "../storage/types";
 
 export type PersistabilityState =
   | "idle"
@@ -223,7 +223,12 @@ export type BackgroundCommandMessage =
         to?: string;
       };
     }
-  | { type: "OPEN_HISTORY_PAGE" }
+  | { type: "RETRY_PERSIST_REPLAY" }
+  | {
+      type: "OPEN_HISTORY_PAGE";
+      lineageId?: string;
+      sessionId?: string;
+    }
   | { type: "OPEN_OPTIONS_PAGE" }
   | { type: "OPEN_SIDE_PANEL"; tabId?: number }
   | { type: "OPEN_DIAGNOSTICS_PAGE"; tabId?: number };
@@ -237,6 +242,7 @@ export type BackgroundCommandResponse =
       nonce?: string;
       updatedAt?: string;
       settings?: ExtensionSettings;
+      replaySummary?: PersistReplaySummary;
     }
   | { ok: false; error: string; requiresReload?: boolean };
 

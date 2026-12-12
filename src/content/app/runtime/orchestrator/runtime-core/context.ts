@@ -63,6 +63,11 @@ export interface RuntimeCoreContext {
   extensionContextInvalidated: boolean;
   failedStoppedSessionGuard: FailedStoppedSessionGuard;
   latestPersistabilityState: PersistabilityState;
+  /** 정상 종료 저장된 회의로 이동할 대상. 없으면 「이 회의 기록 열기」를 숨긴다. */
+  lastStoppedHistoryTarget: {
+    lineageId: string;
+    sessionId: string;
+  } | null;
   latestRowDiagnostics: RowDiagnosticsState;
   latestFallbackCommitState: FallbackCommitState;
   segmentRolloverInFlight: boolean;
@@ -138,6 +143,7 @@ export function createRuntimeCoreContext(): RuntimeCoreContext {
     extensionContextInvalidated: false,
     failedStoppedSessionGuard: createEmptyFailedStoppedSessionGuard(),
     latestPersistabilityState: "idle",
+    lastStoppedHistoryTarget: null,
     latestRowDiagnostics: {
       stableRowCount: 0,
       unstableRowCount: 0,

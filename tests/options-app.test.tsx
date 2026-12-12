@@ -21,6 +21,7 @@ const chromeApiMocks = vi.hoisted(() => ({
 }));
 
 const persistRecoveryMocks = vi.hoisted(() => ({
+  listQueuedExitPersistRecords: vi.fn(),
   createEmptyPersistReplayDiagnostics: vi.fn(() => ({
     lastReplayAt: null,
     lastReplayQueuedCount: 0,
@@ -102,6 +103,7 @@ describe("options app", () => {
     settingsStoreMocks.resetSettings.mockResolvedValue(defaultSettings);
     settingsStoreMocks.saveSettings.mockResolvedValue(defaultSettings);
     chromeApiMocks.queryTabs.mockResolvedValue([]);
+    persistRecoveryMocks.listQueuedExitPersistRecords.mockResolvedValue([]);
     persistRecoveryMocks.readPersistReplayDiagnostics.mockResolvedValue({
       lastReplayAt: "2026-03-13T09:30:00.000Z",
       lastReplayQueuedCount: 2,
@@ -122,6 +124,42 @@ describe("options app", () => {
       lastReplayDeadLetterSessionIds: [],
       lastError: "Cleanup failed once",
     });
+  });
+
+  it("retries queued persist recovery from the diagnostics view", async () => {
+    window.history.replaceState({}, "", "/options.html?view=diagnostics");
+    persistRecoveryMocks.listQueuedExitPersistRecords.mockResolvedValue([
+      { sessionId: "session_exit_a" },
+      { sessionId: "session_exit_b" },
+    ]);
+    chromeApiMocks.sendRuntimeMessage.mockResolvedValue({
+      ok: true,
+      replaySummary: {
+        queuedCount: 2,
+        replayedCount: 2,
+        skippedCount: 0,
+        failedCount: 0,
+      },
+    });
+
+    render(<App />);
+    await screen.findByText("최근 저장 복구");
+    await screen.findByText("대기 중인 복구");
+    expect(
+      persistRecoveryMocks.listQueuedExitPersistRecords,
+    ).toHaveBeenCalled();
+
+    const retryButton = screen.getByRole("button", {
+      name: "복구 다시 시도",
+    });
+    fireEvent.click(retryButton);
+
+    await waitFor(() =>
+      expect(chromeApiMocks.sendRuntimeMessage).toHaveBeenCalledWith({
+        type: "RETRY_PERSIST_REPLAY",
+      }),
+    );
+    await screen.findByText(/복구 재시도 완료: 2건 복구/);
   });
 
   it("blocks save and shows a field error for an invalid numeric draft", async () => {

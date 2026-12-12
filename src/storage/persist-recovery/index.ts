@@ -16,10 +16,12 @@ export {
   clearQueuedExitPersistRecord,
   clearQueuedExitPersistRecordsUpTo,
   recordQueuedReplayFailure,
+  recordQueuedReplayFailureForRecord,
 } from "./queue";
 export {
   addReplayDeadLetterSession,
   readPersistReplayDeadLetterSessionIds,
+  removeReplayDeadLetterSession,
   recordPageExitPersistAttempt,
   readPersistReplayDiagnostics,
   writePersistReplayDiagnostics,

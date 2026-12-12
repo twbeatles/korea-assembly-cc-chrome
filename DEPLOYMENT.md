@@ -318,6 +318,12 @@ node scripts/package-release.mjs --version 1.1.0 --overwrite  # 지정 버전으
 
 ## 11. 릴리스 노트
 
+### 다음 묶음 (미배포, 기준 main `cfc84f1` 이후)
+
+- [개선 계획 A1–A8](PROJECT_ENHANCEMENT_PLAN.md) 구현 묶음. 버전은 1.0.18 유지.
+- 종료 큐 리비전 계약(A1), Options 복구 재시도(A2), 검색 hit 이동(A3), 기록 열기 deep-link(A4), 복수 JSON·분할 백업(A5), 합성 검색 기준선(A6), 검색 디바운스·중단·메타데이터 스캔(A7), 안내 정리(A8).
+- 검증: `npm run typecheck`(TS7), `vitest run`(전체), `npm run bench:history-search`(합성 기준선 대비 p50 −33%, p95 −68%). 결과는 [PROGRESS_NOTES](PROGRESS_NOTES.md).
+
 ### 1.0.18 소스 후속 수정 (2026-12-10)
 
 - 수집 중인 회의 삭제 보호, 비정상 종료 후 남은 기록 정리, 사용자 지정 분할 상한을 반영했습니다.

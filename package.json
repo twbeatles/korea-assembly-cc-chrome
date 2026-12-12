@@ -17,6 +17,7 @@
     "build": "npm run build:inject && vite build",
     "package:zip": "node scripts/package-release.mjs",
     "test": "vitest run",
+    "bench:history-search": "vitest run tests/bench-history-search.test.ts",
     "test:e2e:extension": "npm run build && node scripts/extension-smoke.mjs",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",

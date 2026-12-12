@@ -46,7 +46,11 @@ import {
   markExtensionContextInvalidated,
   resetExtensionContextInvalidationForTests,
 } from "../../../shared/extension-context";
-import { buildSessionBackupFilename } from "../../session-backup";
+import {
+  buildSessionBackupFilename,
+  buildSessionBackupPartFilename,
+  SESSION_LIBRARY_TRANSFER_LIMIT_BYTES,
+} from "../../session-backup";
 import { createRandomToken } from "../../../shared/random-token";
 import {
   SESSION_DB_SCHEMA_VERSION,
@@ -60,6 +64,7 @@ import type {
   ExportPayload,
   ImportSessionRecordsOptions,
   LibraryBackupExport,
+  LibraryBackupPartExports,
   PersistReplaySummary,
   SessionExportOptions,
   SessionContentPatch,
@@ -72,6 +77,8 @@ import type {
   SessionLibraryOverview,
   SessionLibraryPreview,
   SessionLineagePageResult,
+  SessionLineageSearchHit,
+  SessionLineageSearchPageResult,
   SessionLineageSummary,
   SessionListOptions,
   SessionPageOptions,
@@ -92,7 +99,10 @@ import {
   type ChunkedSessionMetadataRecord,
   type SessionEntryChunkRecord,
 } from "../entry-chunks";
-import { stringifySessionBackupBundleIncrementally } from "../backup-bundle";
+import {
+  stringifySessionBackupBundleIncrementally,
+  stringifySessionBackupBundlePartsIncrementally,
+} from "../backup-bundle";
 import { createSessionExportPayload } from "../export-payload";
 
 import {
@@ -114,6 +124,7 @@ import {
   createCancelledImportError,
   logStoreError,
 } from "../utils";
+import { readSearchEpoch, throwIfSearchSuperseded } from "../search-epoch";
 import {
   toIndexedDbRecord,
   writeChunkedSessionRecord,
@@ -201,6 +212,99 @@ export async function getSessionLibraryOverview(
   };
 }
 
+async function collectLibraryBackupSessionIds(): Promise<string[]> {
+  // Freeze membership before hydration. Live offset pages can move whenever
+  // autosave changes updatedAt, silently skipping an existing record.
+  const [idbIds, fallbackIds] = await Promise.all([
+    tryIndexedDb(listIndexedDbSessionIds),
+    listFallbackSessionIds(true),
+  ]);
+  if (!idbIds.ok && (idbIds.error || typeof indexedDB !== "undefined")) {
+    throw new Error(
+      "전체 기록 목록을 읽지 못해 백업을 중단했습니다. 다시 시도하세요.",
+      { cause: idbIds.error },
+    );
+  }
+  return [
+    ...new Set([...(idbIds.ok ? (idbIds.value ?? []) : []), ...fallbackIds]),
+  ];
+}
+
+function buildLibraryBackupGroupId(now: Date): string {
+  const compact = now.toISOString().replace(/[-:]/g, "").slice(0, 15);
+  return `${compact}_${createRandomToken().slice(0, 8)}`;
+}
+
+export async function buildSessionLibraryBackupPartExports(
+  options: BuildSessionLibraryBackupExportOptions = {},
+): Promise<LibraryBackupPartExports> {
+  const pageSize = Math.max(1, options.pageSize ?? 200);
+
+  emitLongTaskProgress(options.onProgress, {
+    kind: "backup",
+    phase: "prepare",
+    completed: 0,
+    total: 0,
+    message: "전체 JSON 백업을 준비하고 있습니다.",
+  });
+
+  const now = new Date();
+  const backupIds = await collectLibraryBackupSessionIds();
+  throwIfAborted(options.signal, "전체 JSON 백업을 취소했습니다.");
+  const groupId = buildLibraryBackupGroupId(now);
+  const { parts, sessionCount } =
+    await stringifySessionBackupBundlePartsIncrementally({
+      exportedAt: now.toISOString(),
+      groupId,
+      pageSize,
+      maxPartBytes: SESSION_LIBRARY_TRANSFER_LIMIT_BYTES,
+      signal: options.signal,
+      listSessionsPage: async ({ page, pageSize: nextPageSize }) => ({
+        sessions: backupIds
+          .slice((page - 1) * nextPageSize, page * nextPageSize)
+          .map((id) => ({ id })),
+        totalCount: backupIds.length,
+      }),
+      loadSessionsByIds,
+      onProgress: (completed, total) => {
+        emitLongTaskProgress(options.onProgress, {
+          kind: "backup",
+          phase: "package",
+          completed,
+          total,
+          message: total
+            ? `전체 JSON 백업 파일을 생성하고 있습니다. (${completed} / ${total})`
+            : "백업 파일을 생성하고 있습니다.",
+        });
+      },
+    });
+  throwIfAborted(options.signal, "전체 JSON 백업을 취소했습니다.");
+
+  const totalParts = parts.length;
+  return {
+    groupId,
+    totalParts,
+    sessionCount,
+    parts: parts.map(({ content, sessionCount: partSessionCount }, index) => {
+      const part = index + 1;
+      return {
+        part,
+        total: totalParts,
+        sessionCount: partSessionCount,
+        payload: {
+          filename:
+            totalParts <= 1
+              ? buildSessionBackupFilename(now)
+              : buildSessionBackupPartFilename(now, part, totalParts),
+          format: "json",
+          mimeType: "application/json;charset=utf-8",
+          content,
+        },
+      };
+    }),
+  };
+}
+
 export async function buildSessionLibraryBackupExport(
   options: BuildSessionLibraryBackupExportOptions = {},
 ): Promise<LibraryBackupExport> {
@@ -223,21 +327,7 @@ export async function buildSessionLibraryBackupExport(
   });
 
   const now = new Date();
-  // Freeze membership before hydration. Live offset pages can move whenever
-  // autosave changes updatedAt, silently skipping an existing record.
-  const [idbIds, fallbackIds] = await Promise.all([
-    tryIndexedDb(listIndexedDbSessionIds),
-    listFallbackSessionIds(true),
-  ]);
-  if (!idbIds.ok && (idbIds.error || typeof indexedDB !== "undefined")) {
-    throw new Error(
-      "전체 기록 목록을 읽지 못해 백업을 중단했습니다. 다시 시도하세요.",
-      { cause: idbIds.error },
-    );
-  }
-  const backupIds = [
-    ...new Set([...(idbIds.ok ? (idbIds.value ?? []) : []), ...fallbackIds]),
-  ];
+  const backupIds = await collectLibraryBackupSessionIds();
   throwIfAborted(options.signal, "전체 JSON 백업을 취소했습니다.");
   const { content, sessionCount } =
     await stringifySessionBackupBundleIncrementally({
@@ -332,9 +422,14 @@ export async function listSessionLineageSegments(
   );
 }
 
+/** 배치 하이드레이션 청크. 취소·형상 변경을 빨리 감지하는 단위다. */
+export const SEARCH_HYDRATION_CHUNK_SIZE = 25;
+
 export async function listSessionsPage(
   options: SessionPageOptions,
 ): Promise<SessionPageResult> {
+  const epoch = readSearchEpoch();
+  throwIfAborted(options.signal, "기록 목록 조회가 취소됐습니다.");
   const fallbackIds = await listFallbackSessionIds();
   if (!fallbackIds.length) {
     const indexedDbResult = await tryIndexedDb(async () =>
@@ -346,11 +441,11 @@ export async function listSessionsPage(
   }
 
   const [indexedDbMetadataResult, fallbackRecords] = await Promise.all([
-    tryIndexedDb(async () =>
-      listIndexedDbSessions({ limit: Number.MAX_SAFE_INTEGER }),
-    ),
+    tryIndexedDb(async () => listIndexedDbSessionMetadataRecords()),
     listFallbackMetadataRecords({ limit: Number.MAX_SAFE_INTEGER }),
   ]);
+  throwIfAborted(options.signal, "기록 목록 조회가 취소됐습니다.");
+  throwIfSearchSuperseded(epoch);
   const metadataSessions = sortSessions(
     mergeSessionCollections(
       indexedDbMetadataResult.ok && indexedDbMetadataResult.value
@@ -381,12 +476,16 @@ export async function listSessionsPage(
 export async function listSessionLineagesPage(
   options: SessionPageOptions,
 ): Promise<SessionLineagePageResult> {
+  const epoch = readSearchEpoch();
+  throwIfAborted(options.signal, "기록 목록 조회가 취소됐습니다.");
   const [indexedDbResult, fallbackRecords] = await Promise.all([
     tryIndexedDb(async () =>
       listIndexedDbSessions({ limit: Number.MAX_SAFE_INTEGER }),
     ),
     listFallbackMetadataRecords({ limit: Number.MAX_SAFE_INTEGER }),
   ]);
+  throwIfAborted(options.signal, "기록 목록 조회가 취소됐습니다.");
+  throwIfSearchSuperseded(epoch);
   const allSessions = mergeSessionCollections(
     indexedDbResult.ok && indexedDbResult.value
       ? indexedDbResult.value.map(toSessionMetadataOnly)
@@ -418,20 +517,44 @@ export async function searchSessions(
 ): Promise<SessionSearchPageResult> {
   const pageSize = Math.max(1, options.pageSize);
   const requestedPage = Math.max(1, options.page);
+  const epoch = readSearchEpoch();
+  throwIfAborted(options.signal, "검색이 취소됐습니다.");
   const token = normalizeSearchToken(options.query);
   const [indexedDbResult, fallbackRecords] = await Promise.all([
     tryIndexedDb(async () => listIndexedDbSessionMetadataRecords()),
     listFallbackRecords({ limit: Number.MAX_SAFE_INTEGER }),
   ]);
+  throwIfAborted(options.signal, "검색이 취소됐습니다.");
+  throwIfSearchSuperseded(epoch);
   const metadataSessions =
     indexedDbResult.ok && indexedDbResult.value
       ? indexedDbResult.value.filter((session) =>
           sessionMatchesMetadataFilters(session, options),
         )
       : [];
-  const indexedDbSessions = searchRequiresEntryHydration(options, token)
-    ? await loadSessionsByIds(metadataSessions.map((session) => session.id))
-    : metadataSessions;
+  // 배치 하이드레이션은 청크마다 중단·형상 변경을 확인한다.
+  let indexedDbSessions: SessionRecord[];
+  if (searchRequiresEntryHydration(options, token)) {
+    const idsToHydrate = metadataSessions.map((session) => session.id);
+    indexedDbSessions = [];
+    for (
+      let start = 0;
+      start < idsToHydrate.length;
+      start += SEARCH_HYDRATION_CHUNK_SIZE
+    ) {
+      throwIfAborted(options.signal, "검색이 취소됐습니다.");
+      throwIfSearchSuperseded(epoch);
+      const chunk = await loadSessionsByIds(
+        idsToHydrate.slice(start, start + SEARCH_HYDRATION_CHUNK_SIZE),
+        { signal: options.signal },
+      );
+      indexedDbSessions.push(...chunk);
+    }
+  } else {
+    indexedDbSessions = metadataSessions;
+  }
+  throwIfAborted(options.signal, "검색이 취소됐습니다.");
+  throwIfSearchSuperseded(epoch);
   const allSessions = sortSessions(
     mergeSessionCollections(
       indexedDbSessions.map((record) =>
@@ -447,9 +570,17 @@ export async function searchSessions(
     ),
     { limit: Number.MAX_SAFE_INTEGER },
   );
-  const results = allSessions
-    .map((session) => sessionMatchesSearchFilters(session, options, token))
-    .filter((result): result is SessionSearchResult => Boolean(result));
+  const results: SessionSearchResult[] = [];
+  for (const [index, session] of allSessions.entries()) {
+    if (index % SEARCH_HYDRATION_CHUNK_SIZE === 0) {
+      throwIfAborted(options.signal, "검색이 취소됐습니다.");
+      throwIfSearchSuperseded(epoch);
+    }
+    const result = sessionMatchesSearchFilters(session, options, token);
+    if (result) {
+      results.push(result);
+    }
+  }
   const totalCount = results.length;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const page = Math.min(requestedPage, pageCount);
@@ -463,19 +594,64 @@ export async function searchSessions(
   };
 }
 
+/**
+ * lineage별 대표 일치 정보를 만든다. 본문·자막 메모 일치를 우선하고,
+ * 없으면 제목·태그 등 메타데이터 일치를 사용한다. 편집·내보내기 범위가
+ * 전체 lineage인 것과 달리, 이동 대상은 일치한 세그먼트·자막으로 좁힌다.
+ */
+function buildSessionLineageSearchHits(
+  results: SessionSearchResult[],
+): Record<string, SessionLineageSearchHit> {
+  const byLineage = new Map<string, SessionSearchResult[]>();
+  for (const result of results) {
+    const lineageId = resolveSessionLineageId(
+      result.session.id,
+      result.session.lineageId,
+    );
+    const group = byLineage.get(lineageId) ?? [];
+    group.push(result);
+    byLineage.set(lineageId, group);
+  }
+
+  const hits: Record<string, SessionLineageSearchHit> = {};
+  for (const [lineageId, group] of byLineage) {
+    const best =
+      group.find(
+        (result) =>
+          result.firstHit?.field === "entry" && result.firstHit.entryId,
+      ) ??
+      group.find((result) => result.firstHit) ??
+      null;
+    if (!best?.firstHit) {
+      continue;
+    }
+    hits[lineageId] = {
+      sessionId: best.session.id,
+      entryId: best.firstHit.entryId,
+      field: best.firstHit.field,
+      snippet: best.firstHit.text.slice(0, 80),
+      segmentNumber: best.session.segmentNumber,
+    };
+  }
+  return hits;
+}
+
 export async function searchSessionLineagesPage(
   options: SessionSearchOptions,
-): Promise<SessionLineagePageResult> {
+): Promise<SessionLineageSearchPageResult> {
   const pageSize = Math.max(1, options.pageSize);
   const requestedPage = Math.max(1, options.page);
+  throwIfAborted(options.signal, "검색이 취소됐습니다.");
   const sessionSearch = await searchSessions({
     ...options,
     page: 1,
     pageSize: Number.MAX_SAFE_INTEGER,
   });
+  throwIfAborted(options.signal, "검색이 취소됐습니다.");
   const summaries = buildSessionLineageSummaries(
     sessionSearch.results.map((result) => result.session),
   );
+  const hits = buildSessionLineageSearchHits(sessionSearch.results);
   const totalCount = summaries.length;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const page = Math.min(requestedPage, pageCount);
@@ -486,5 +662,6 @@ export async function searchSessionLineagesPage(
     totalCount,
     page,
     pageSize,
+    hits,
   };
 }

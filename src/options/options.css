@@ -731,6 +731,21 @@ input[type="url"]:focus-visible {
   line-height: 1.5;
 }
 
+.retry-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.retry-message {
+  margin: 0;
+  font-size: 12px;
+  color: #4d6580;
+  line-height: 1.5;
+}
+
 /* ── Responsive ──────────────────────────────── */
 
 @media (max-width: 820px) {

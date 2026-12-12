@@ -3,21 +3,38 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionRecord } from "../../../core/subtitle-models";
 import { resolveSessionLineageId } from "../../../core/subtitle-models";
 import {
+  buildSessionLineageSummaries,
   closeOrphanedRunningSessions,
   deleteSessionLineage,
+  listSessionLineageSegments,
   listSessionLineagesPage,
   searchSessionLineagesPage,
   updateSessionLineageMetadata,
 } from "../../../storage/session-store";
-import type { SessionLineageSummary } from "../../../storage/types";
+import type {
+  SessionLineageSearchHit,
+  SessionLineageSearchPageResult,
+  SessionLineageSummary,
+} from "../../../storage/types";
 import {
   buildHistoryRefreshMessage,
   buildSelectedDeleteMessage,
+  parseHistoryDeepLinkTarget,
 } from "../../history-view-state";
 import {
   toggleSelectedSessionId,
   selectAllSessionIds,
 } from "../../history-view-state";
+import {
+  matchesMinimumSearchLength,
+  normalizeSearchToken,
+} from "../../../storage/session-store/search-helpers";
+import { SearchSupersededError } from "../../../storage/session-store";
+import {
+  createSearchRequestCoalescer,
+  SEARCH_DEBOUNCE_MS,
+} from "../../search-request";
+import { isAbortError } from "../helpers";
 import { HISTORY_PAGE_SIZE } from "../helpers";
 import { confirmDeleteSession, confirmDeleteSessions } from "../helpers";
 
@@ -48,6 +65,16 @@ export function useHistoryLibrary() {
   const [showStarredOnly, setShowStarredOnly] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [searchHits, setSearchHits] = useState<
+    Record<string, SessionLineageSearchHit>
+  >({});
+  const [deepLinkTarget] = useState(() =>
+    typeof window === "undefined"
+      ? null
+      : parseHistoryDeepLinkTarget(window.location.search),
+  );
+  const deepLinkConsumedRef = useRef(false);
+  const deepLinkResolvedRef = useRef(false);
 
   const selectedLineageId =
     selectedLineageSummary?.lineageId ??
@@ -63,11 +90,14 @@ export function useHistoryLibrary() {
     pageLineages.length > 0 &&
     pageLineages.every((lineage) => checkedIdSet.has(lineage.lineageId));
   const searchModeActive =
-    Boolean(globalSearchQuery.trim()) ||
+    matchesMinimumSearchLength(globalSearchQuery) ||
     Boolean(tagFilter.trim()) ||
     Boolean(categoryFilter.trim()) ||
     showHighlightedOnly;
   const actionButtonsDisabled = busyAction !== null;
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchCoalescerRef = useRef(createSearchRequestCoalescer());
+  const searchKeyRef = useRef<string | null>(null);
 
   const runBusyHistoryAction = (
     actionLabel: string,
@@ -140,82 +170,215 @@ export function useHistoryLibrary() {
     refreshMessageRef.current = undefined;
     preserveMessageOnRefreshRef.current = false;
 
-    void (async () => {
-      try {
-        const pageResult = searchModeActive
-          ? await searchSessionLineagesPage({
-              page: sessionPage,
-              pageSize: HISTORY_PAGE_SIZE,
-              starredOnly: showStarredOnly,
-              query: globalSearchQuery,
-              tag: tagFilter,
-              category: categoryFilter,
-              highlightedOnly: showHighlightedOnly,
-            })
-          : await listSessionLineagesPage({
-              page: sessionPage,
-              pageSize: HISTORY_PAGE_SIZE,
-              starredOnly: showStarredOnly,
-            });
-        if (!active) {
-          return;
-        }
+    // 동일 조건의 중복 요청은 진행 중인 스캔을 공유하고,
+    // 조건이 바뀌면 이전 스캔을 중단해 목표 요청이 우선한다.
+    const requestKey = searchModeActive
+      ? `search|${normalizeSearchToken(globalSearchQuery)}|p${sessionPage}|s${showStarredOnly}|h${showHighlightedOnly}|t${normalizeSearchToken(tagFilter)}|c${normalizeSearchToken(categoryFilter)}|r${reloadKey}`
+      : `list|p${sessionPage}|s${showStarredOnly}|r${reloadKey}`;
+    if (searchKeyRef.current !== requestKey) {
+      searchAbortRef.current?.abort();
+      searchKeyRef.current = requestKey;
+    }
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
 
-        setPageLineages(pageResult.lineages);
-        setTotalSessionCount(pageResult.totalCount);
-        if (pageResult.page !== sessionPage) {
-          setSessionPage(pageResult.page);
-        }
+    const timer = setTimeout(() => {
+      void searchCoalescerRef.current
+        .run(requestKey, async () => {
+          if (controller.signal.aborted) {
+            return null;
+          }
+          const pageResult = searchModeActive
+            ? await searchSessionLineagesPage({
+                page: sessionPage,
+                pageSize: HISTORY_PAGE_SIZE,
+                starredOnly: showStarredOnly,
+                query: globalSearchQuery,
+                tag: tagFilter,
+                category: categoryFilter,
+                highlightedOnly: showHighlightedOnly,
+                signal: controller.signal,
+              })
+            : await listSessionLineagesPage({
+                page: sessionPage,
+                pageSize: HISTORY_PAGE_SIZE,
+                starredOnly: showStarredOnly,
+                signal: controller.signal,
+              });
+          if (!active || controller.signal.aborted) {
+            return null;
+          }
+          return pageResult;
+        })
+        .then((pageResult) => {
+          if (!pageResult || !active || controller.signal.aborted) {
+            // 취소된 요청의 결과는 버리고 기존 목록을 유지한다.
+            return;
+          }
 
-        if (checkedIdsRef.current.length > 0) {
-          const visibleLineageIds = new Set(
-            pageResult.lineages.map((lineage) => lineage.lineageId),
-          );
-          setCheckedIds((current) =>
-            current.filter((lineageId) => visibleLineageIds.has(lineageId)),
-          );
-        }
+          setPageLineages(pageResult.lineages);
+          setTotalSessionCount(pageResult.totalCount);
+          if (searchModeActive) {
+            const searchPage = pageResult as SessionLineageSearchPageResult;
+            setSearchHits(searchPage.hits ?? {});
+          } else {
+            setSearchHits({});
+          }
+          if (pageResult.page !== sessionPage) {
+            setSessionPage(pageResult.page);
+          }
 
-        let nextSelectedId =
-          selectedIdRef.current || pageResult.lineages[0]?.lineageId || "";
-        let nextSelectedLineage =
-          pageResult.lineages.find(
-            (lineage) => lineage.lineageId === nextSelectedId,
-          ) ?? null;
+          if (checkedIdsRef.current.length > 0) {
+            const visibleLineageIds = new Set(
+              pageResult.lineages.map((lineage) => lineage.lineageId),
+            );
+            setCheckedIds((current) =>
+              current.filter((lineageId) => visibleLineageIds.has(lineageId)),
+            );
+          }
 
-        if (!nextSelectedLineage && pageResult.lineages.length > 0) {
-          nextSelectedLineage = pageResult.lineages[0];
-          nextSelectedId = nextSelectedLineage.lineageId;
-        }
+          let nextSelectedId =
+            selectedIdRef.current || pageResult.lineages[0]?.lineageId || "";
+          let nextSelectedLineage =
+            pageResult.lineages.find(
+              (lineage) => lineage.lineageId === nextSelectedId,
+            ) ?? null;
 
-        if (!nextSelectedLineage) {
-          nextSelectedId = "";
-        }
+          if (!nextSelectedLineage && pageResult.lineages.length > 0) {
+            nextSelectedLineage = pageResult.lineages[0];
+            nextSelectedId = nextSelectedLineage.lineageId;
+          }
 
-        setSelectedId(nextSelectedId);
-        setSelectedLineageSummary(nextSelectedLineage);
-        setSelectedSession(nextSelectedLineage?.representativeSession ?? null);
+          if (!nextSelectedLineage) {
+            nextSelectedId = "";
+          }
 
-        if (!preserveMessage) {
+          let nextSelectedSession =
+            nextSelectedLineage?.representativeSession ?? null;
+
+          // 수집 종료 후 전달된 회의 지정 입력(?lineageId=&sessionId=)을
+          // 로컬 저장소에서 다시 확인해 해당 분할까지 선택한다.
+          if (deepLinkTarget && !deepLinkConsumedRef.current) {
+            deepLinkConsumedRef.current = true;
+            const inPageLineage =
+              pageResult.lineages.find(
+                (lineage) => lineage.lineageId === deepLinkTarget.lineageId,
+              ) ?? null;
+            if (inPageLineage) {
+              nextSelectedId = inPageLineage.lineageId;
+              nextSelectedLineage = inPageLineage;
+              nextSelectedSession = inPageLineage.representativeSession;
+              if (deepLinkTarget.sessionId) {
+                const requestedSessionId = deepLinkTarget.sessionId;
+                void listSessionLineageSegments(inPageLineage.lineageId)
+                  .then((segments) => {
+                    if (!active || deepLinkResolvedRef.current) {
+                      return;
+                    }
+                    if (
+                      selectedIdRef.current !== "" &&
+                      selectedIdRef.current !== inPageLineage.lineageId
+                    ) {
+                      return;
+                    }
+                    deepLinkResolvedRef.current = true;
+                    const target =
+                      segments.find(
+                        (session) => session.id === requestedSessionId,
+                      ) ?? null;
+                    if (target) {
+                      setSelectedSession(target);
+                      setMessage("종료한 회의 기록을 열었습니다.");
+                    } else {
+                      setMessage(
+                        "요청한 분할을 찾지 못해 대표 기록을 열었습니다.",
+                      );
+                    }
+                  })
+                  .catch(() => {
+                    // 대표 기록은 유지하고 세그먼트 이동만 생략한다.
+                  });
+              } else {
+                deepLinkResolvedRef.current = true;
+              }
+            } else {
+              const fallbackSelectionId = nextSelectedId;
+              void listSessionLineageSegments(deepLinkTarget.lineageId)
+                .then((segments) => {
+                  if (!active || deepLinkResolvedRef.current) {
+                    return;
+                  }
+                  if (
+                    selectedIdRef.current !== "" &&
+                    selectedIdRef.current !== fallbackSelectionId
+                  ) {
+                    return;
+                  }
+                  if (!segments.length) {
+                    deepLinkResolvedRef.current = true;
+                    setMessage("요청한 기록을 찾지 못해 목록을 보여줍니다.");
+                    return;
+                  }
+                  const summary =
+                    buildSessionLineageSummaries(segments)[0] ?? null;
+                  if (!summary) {
+                    deepLinkResolvedRef.current = true;
+                    setMessage("요청한 기록을 찾지 못해 목록을 보여줍니다.");
+                    return;
+                  }
+                  deepLinkResolvedRef.current = true;
+                  setSelectedId(summary.lineageId);
+                  setSelectedLineageSummary(summary);
+                  const target = deepLinkTarget.sessionId
+                    ? (segments.find(
+                        (session) => session.id === deepLinkTarget.sessionId,
+                      ) ?? null)
+                    : null;
+                  setSelectedSession(target ?? summary.representativeSession);
+                  setMessage("종료한 회의 기록을 열었습니다.");
+                })
+                .catch(() => {
+                  if (active) {
+                    setMessage("요청한 기록을 여는 중 문제가 발생했습니다.");
+                  }
+                });
+            }
+          }
+
+          setSelectedId(nextSelectedId);
+          setSelectedLineageSummary(nextSelectedLineage);
+          setSelectedSession(nextSelectedSession);
+
+          if (!preserveMessage) {
+            setMessage(
+              messageOnSuccess ??
+                buildHistoryRefreshMessage(pageResult.totalCount),
+            );
+          }
+        })
+        .catch((error: unknown) => {
+          if (
+            !active ||
+            isAbortError(error) ||
+            error instanceof SearchSupersededError
+          ) {
+            // 취소·형상 변경으로 중단된 검색은 조용히 버린다.
+            return;
+          }
           setMessage(
-            messageOnSuccess ??
-              buildHistoryRefreshMessage(pageResult.totalCount),
+            error instanceof Error
+              ? error.message
+              : "기록 목록을 읽지 못했습니다.",
           );
-        }
-      } catch (error: unknown) {
-        if (!active) {
-          return;
-        }
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "기록 목록을 읽지 못했습니다.",
-        );
-      }
-    })();
+        });
+    }, SEARCH_DEBOUNCE_MS);
 
     return () => {
       active = false;
+      clearTimeout(timer);
+      if (!deepLinkResolvedRef.current) {
+        deepLinkConsumedRef.current = false;
+      }
     };
   }, [
     reloadKey,
@@ -226,6 +389,7 @@ export function useHistoryLibrary() {
     tagFilter,
     categoryFilter,
     showHighlightedOnly,
+    deepLinkTarget,
   ]);
 
   const handleDelete = async (): Promise<void> => {
@@ -388,6 +552,7 @@ export function useHistoryLibrary() {
     busyAction,
     actionButtonsDisabled,
     searchModeActive,
+    searchHits,
     runBusyHistoryAction,
     requestRefresh,
     handleDelete,

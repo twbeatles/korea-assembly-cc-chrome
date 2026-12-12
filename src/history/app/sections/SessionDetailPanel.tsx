@@ -2,7 +2,7 @@
  * History 우측 세션 상세 패널 (presentational).
  * 상태·핸들러는 App 조립 루트에 두고 UI 만 분리한다.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type {
   ExportFormat,
@@ -54,6 +54,8 @@ export interface SessionDetailPanelProps {
   hasUnsavedMetadata: boolean;
   hasUnsavedSessionDraft: boolean;
   searchQuery: string;
+  /** 전체 검색에서 이동한 자막. { id, key } — key 변경마다 포커스를 이동한다. */
+  focusedEntry: { id: string; key: number } | null;
   filteredEntries: SubtitleEntry[];
   selectedEntries: SubtitleEntry[];
   checkedEntryIds: string[];
@@ -148,6 +150,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
     hasUnsavedMetadata,
     hasUnsavedSessionDraft,
     searchQuery,
+    focusedEntry,
     filteredEntries,
     selectedEntries,
     checkedEntryIds,
@@ -209,6 +212,28 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
   const [metadataOpen, setMetadataOpen] = useState(false);
   const savedNote = selectedLineageSummary?.note ?? selectedSession?.note ?? "";
   const totalEntryCount = displaySession?.entries.length ?? 0;
+  const entriesContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusedEntry) {
+      return;
+    }
+    const container = entriesContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const items = container.querySelectorAll("[data-entry-id]");
+    for (const item of items) {
+      if (
+        item instanceof HTMLElement &&
+        item.getAttribute("data-entry-id") === focusedEntry.id
+      ) {
+        item.scrollIntoView?.({ block: "center" });
+        item.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }, [focusedEntry]);
 
   return (
     <section className="session-detail">
@@ -859,7 +884,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
             ) : null}
           </div>
 
-          <div className="entries">
+          <div className="entries" ref={entriesContainerRef}>
             {filteredEntries.length ? (
               filteredEntries.map((entry) => (
                 <div key={entry.id} className="entry-card-row">
@@ -873,11 +898,14 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                     />
                   </label>
                   <article
+                    data-entry-id={entry.id}
+                    tabIndex={-1}
                     className={[
                       "entry-card",
                       panelSpeakerHighlightEnabled
                         ? `speaker-highlight speaker-${entry.speakerChannel ?? "unknown"}`
                         : "",
+                      focusedEntry?.id === entry.id ? "entry-focus" : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}

@@ -3,6 +3,13 @@
  * 구현: ./public-api/
  */
 export {
+  SearchSupersededError,
+  readSearchEpoch,
+  bumpSearchEpoch,
+  throwIfSearchSuperseded,
+  resetSearchEpochForTests,
+} from "./public-api/index";
+export {
   SESSION_NOTE_MAX_LENGTH,
   saveSession,
   updateRunningSession,
@@ -14,6 +21,8 @@ export {
   loadSessionsByIds,
   getSessionLibraryOverview,
   buildSessionLibraryBackupExport,
+  buildSessionLibraryBackupPartExports,
+  buildSessionLineageSummaries,
   listSessions,
   listSessionLineageSegments,
   listSessionsPage,

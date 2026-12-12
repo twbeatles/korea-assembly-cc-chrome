@@ -80,6 +80,21 @@ export async function addReplayDeadLetterSession(
   }));
 }
 
+/** 수동 재시도로 복구된 항목을 dead-letter 목록에서 해제한다. */
+export async function removeReplayDeadLetterSession(
+  sessionId: string,
+): Promise<void> {
+  if (!sessionId) {
+    return;
+  }
+  await updatePersistReplayDiagnostics((current) => ({
+    ...current,
+    lastReplayDeadLetterSessionIds: sanitizeSessionIdList(
+      current.lastReplayDeadLetterSessionIds.filter((id) => id !== sessionId),
+    ),
+  }));
+}
+
 export async function writePersistReplayDiagnostics(
   diagnostics: PersistReplayDiagnostics,
 ): Promise<void> {

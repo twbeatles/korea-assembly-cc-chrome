@@ -1,5 +1,44 @@
-import type { SessionRecord } from "../src/core/subtitle-models";
+import { vi } from "vitest";
+import type {
+  SessionRecord,
+  StoredSessionRecord,
+} from "../src/core/subtitle-models";
 import { formatClockTime } from "../src/core/timeline";
+import { getUtf8ByteLength } from "../src/shared/byte-size";
+
+const replayLoadHooks: Array<() => Promise<void>> = [];
+(
+  globalThis as { __replayLoadHooks?: Array<() => Promise<void>> }
+).__replayLoadHooks = replayLoadHooks;
+
+vi.mock("../src/storage/session-store/load-session", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../src/storage/session-store/load-session")
+    >();
+  const drainHooks = async () => {
+    const hooks =
+      (globalThis as { __replayLoadHooks?: Array<() => Promise<void>> })
+        .__replayLoadHooks ?? [];
+    for (const hook of hooks.splice(0)) {
+      await hook();
+    }
+  };
+  return {
+    ...actual,
+    loadSession: async (id: string) => {
+      await drainHooks();
+      return actual.loadSession(id);
+    },
+    loadSessionsByIds: async (
+      ids: string[],
+      options?: { signal?: AbortSignal },
+    ) => {
+      await drainHooks();
+      return actual.loadSessionsByIds(ids, options);
+    },
+  };
+});
 import {
   markExtensionContextInvalidated,
   resetExtensionContextInvalidationForTests,
@@ -11,7 +50,13 @@ import {
   readPersistReplayDiagnostics,
 } from "../src/storage/persist-recovery";
 import {
+  parseSessionImportPayload,
+  SESSION_LIBRARY_TRANSFER_LIMIT_BYTES,
+} from "../src/storage/session-backup";
+import {
   buildSessionLibraryBackupExport,
+  buildSessionLibraryBackupPartExports,
+  bumpSearchEpoch,
   closeRunningSessionsOnStartup,
   deleteAllSessions,
   deleteSession,
@@ -30,6 +75,8 @@ import {
   saveSession,
   searchSessionLineagesPage,
   searchSessions,
+  readSearchEpoch,
+  SearchSupersededError,
   SESSION_NOTE_MAX_LENGTH,
   updateSessionContent,
   updateSessionMetadata,
@@ -37,7 +84,6 @@ import {
   upsertSessionRecord,
   updateRunningSession,
 } from "../src/storage/session-store";
-import { SESSION_LIBRARY_TRANSFER_LIMIT_BYTES } from "../src/storage/session-backup";
 import {
   buildSessionEntryChunkKey,
   SESSION_ENTRY_CHUNK_STORE_NAME,
@@ -111,6 +157,7 @@ function deleteIndexedDbEntryChunk(
 describe("session store", () => {
   beforeEach(async () => {
     resetExtensionContextInvalidationForTests();
+    replayLoadHooks.length = 0;
     await resetSessionStoreForTests();
   });
 
@@ -1980,6 +2027,321 @@ describe("session store", () => {
     } finally {
       resetExtensionContextInvalidationForTests();
     }
+  });
+
+  it("preserves a newer queued snapshot enqueued while an older replay is in flight", async () => {
+    const sessionId = "session_replay_race";
+    await queueExitPersistRecord({
+      ...buildSession(sessionId, "stopped"),
+      title: "오래된 스냅샷",
+      updatedAt: "2026-03-10T09:00:01.000Z",
+      endedAt: "2026-03-10T09:00:01.000Z",
+    });
+
+    replayLoadHooks.push(async () => {
+      await queueExitPersistRecord({
+        ...buildSession(sessionId, "stopped"),
+        title: "최신 스냅샷",
+        updatedAt: "2026-03-10T09:00:05.000Z",
+        endedAt: "2026-03-10T09:00:05.000Z",
+      });
+    });
+
+    const first = await replayQueuedExitPersistRecords();
+    expect(first.replayedCount).toBe(1);
+    expect((await loadSession(sessionId))?.title).toBe("오래된 스냅샷");
+
+    // 오래된 작업이 새 스냅샷을 지우면 안 된다. 후속 replay가 최신본을 저장한다.
+    expect(
+      (await listQueuedExitPersistRecords()).map(
+        (record) => record.record.title,
+      ),
+    ).toEqual(["최신 스냅샷"]);
+
+    const second = await replayQueuedExitPersistRecords();
+    expect(second.replayedCount).toBe(1);
+    expect((await loadSession(sessionId))?.title).toBe("최신 스냅샷");
+    expect(await listQueuedExitPersistRecords()).toEqual([]);
+  });
+
+  it("limits replay throughput per run and keeps the remainder queued", async () => {
+    await queueExitPersistRecord(buildSession("session_limit_a", "stopped"));
+    await queueExitPersistRecord(buildSession("session_limit_b", "stopped"));
+    await queueExitPersistRecord(buildSession("session_limit_c", "stopped"));
+
+    const first = await replayQueuedExitPersistRecords({ limit: 2 });
+    expect(first).toEqual({
+      queuedCount: 3,
+      replayedCount: 2,
+      skippedCount: 0,
+      failedCount: 0,
+    });
+    expect(
+      (await listQueuedExitPersistRecords()).map((record) => record.sessionId),
+    ).toEqual(["session_limit_c"]);
+
+    const second = await replayQueuedExitPersistRecords();
+    expect(second.replayedCount).toBe(1);
+    expect(await listQueuedExitPersistRecords()).toEqual([]);
+  });
+
+  it("retries dead-lettered snapshots only when explicitly requested", async () => {
+    await queueExitPersistRecord(
+      buildSession("session_manual_dead", "stopped"),
+    );
+
+    markExtensionContextInvalidated(new Error("Extension context invalidated"));
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const summary = await replayQueuedExitPersistRecords();
+        expect(summary.failedCount).toBe(1);
+      }
+      expect(
+        (await readPersistReplayDiagnostics()).lastReplayDeadLetterSessionIds,
+      ).toContain("session_manual_dead");
+
+      const skipped = await replayQueuedExitPersistRecords();
+      expect(skipped.skippedCount).toBe(1);
+
+      const forced = await replayQueuedExitPersistRecords({
+        includeDeadLetter: true,
+      });
+      expect(forced.failedCount).toBe(1);
+      // 항목은 수동 복구를 위해 큐에 보존된다.
+      expect(
+        (await listQueuedExitPersistRecords()).map(
+          (record) => record.sessionId,
+        ),
+      ).toContain("session_manual_dead");
+    } finally {
+      resetExtensionContextInvalidationForTests();
+    }
+
+    const recovered = await replayQueuedExitPersistRecords({
+      includeDeadLetter: true,
+    });
+    expect(recovered.replayedCount).toBe(1);
+    expect(
+      (await readPersistReplayDiagnostics()).lastReplayDeadLetterSessionIds,
+    ).not.toContain("session_manual_dead");
+    expect(await listQueuedExitPersistRecords()).toEqual([]);
+  });
+
+  it("returns entry-level search hits grouped by lineage", async () => {
+    const segmentOne = {
+      ...buildSession("hit_lineage_seg1", "saved"),
+      lineageId: "hit_lineage",
+      segmentNumber: 1,
+      title: "정무위원회 속기록",
+      committeeName: "정무위원회",
+      entries: [
+        {
+          id: "hit_entry_plain",
+          text: "평범한 발언입니다",
+          timestamp: "2026-03-10T09:00:00.000Z",
+          startTime: "2026-03-10T09:00:00.000Z",
+          endTime: "2026-03-10T09:00:02.000Z",
+        },
+      ],
+    };
+    const segmentTwo = {
+      ...buildSession("hit_lineage_seg2", "saved"),
+      lineageId: "hit_lineage",
+      segmentNumber: 2,
+      title: "정무위원회 속기록",
+      committeeName: "정무위원회",
+      entries: [
+        {
+          id: "hit_entry_match",
+          text: "예산안 특별 질의가 이어졌습니다",
+          timestamp: "2026-03-10T09:00:00.000Z",
+          startTime: "2026-03-10T09:00:00.000Z",
+          endTime: "2026-03-10T09:00:02.000Z",
+        },
+      ],
+    };
+    await saveSession(segmentOne);
+    await saveSession(segmentTwo);
+    await saveSession({
+      ...buildSession("hit_title_only", "saved"),
+      title: "예산안 보고 회의",
+      committeeName: "기획재정위원회",
+      entries: [
+        {
+          id: "hit_entry_unrelated",
+          text: "무관한 발언입니다",
+          timestamp: "2026-03-10T09:00:00.000Z",
+          startTime: "2026-03-10T09:00:00.000Z",
+          endTime: "2026-03-10T09:00:02.000Z",
+        },
+      ],
+    });
+
+    const page = await searchSessionLineagesPage({
+      query: "예산안",
+      page: 1,
+      pageSize: 10,
+    });
+
+    expect(page.totalCount).toBe(2);
+    expect(page.hits["hit_lineage"]).toEqual({
+      sessionId: "hit_lineage_seg2",
+      entryId: "hit_entry_match",
+      field: "entry",
+      snippet: "예산안 특별 질의가 이어졌습니다",
+      segmentNumber: 2,
+    });
+    expect(page.hits["hit_title_only"]).toEqual({
+      sessionId: "hit_title_only",
+      entryId: undefined,
+      field: "title",
+      snippet: "예산안 보고 회의",
+      segmentNumber: 1,
+    });
+  });
+
+  it("emits a single legacy-named part when the library fits the limit", async () => {
+    await saveSession(buildSession("session_part_single", "stopped"));
+
+    const partExports = await buildSessionLibraryBackupPartExports();
+
+    expect(partExports.sessionCount).toBe(1);
+    expect(partExports.totalParts).toBe(1);
+    expect(partExports.parts).toHaveLength(1);
+    expect(partExports.parts[0]?.part).toBe(1);
+    expect(partExports.parts[0]?.total).toBe(1);
+    expect(partExports.parts[0]?.sessionCount).toBe(1);
+    expect(partExports.parts[0]?.payload.filename).toMatch(
+      /^assembly_subtitle_backup_\d{8}_\d{6}\.json$/,
+    );
+    const parsed = parseSessionImportPayload(
+      JSON.parse(partExports.parts[0]?.payload.content ?? "{}"),
+    );
+    expect(parsed.records.map((record) => record.id)).toEqual([
+      "session_part_single",
+    ]);
+  });
+
+  it("round-trips a library larger than the transfer limit as split parts", async () => {
+    // 자막 한 줄은 최대 5만자(한글 약 150KiB)로 저장된다. 세션당 70줄씩
+    // 3개 세션을 만들면 전체가 한도를 넘고 각 세션은 한도 안에 든다.
+    const bigText = "가".repeat(50_000);
+    const bigEntries = Array.from({ length: 70 }, (_, entryIndex) => ({
+      id: `big_entry_${entryIndex}`,
+      text: bigText,
+      timestamp: "2026-03-10T09:00:00.000Z",
+      startTime: "2026-03-10T09:00:00.000Z",
+      endTime: "2026-03-10T09:00:02.000Z",
+    }));
+    for (let index = 0; index < 3; index += 1) {
+      await saveSession({
+        ...buildSession(`session_big_${index}`, "stopped"),
+        entries: bigEntries.map((entry, entryIndex) => ({
+          ...entry,
+          id: `big_entry_${index}_${entryIndex}`,
+        })),
+      });
+    }
+
+    const partExports = await buildSessionLibraryBackupPartExports();
+    expect(partExports.sessionCount).toBe(3);
+    expect(partExports.totalParts).toBeGreaterThan(1);
+
+    const restored: StoredSessionRecord[] = [];
+    partExports.parts.forEach((part, index) => {
+      expect(getUtf8ByteLength(part.payload.content)).toBeLessThanOrEqual(
+        SESSION_LIBRARY_TRANSFER_LIMIT_BYTES,
+      );
+      expect(part.payload.filename).toContain(`_part0${index + 1}of`);
+      const parsed = parseSessionImportPayload(
+        JSON.parse(part.payload.content),
+      );
+      expect(parsed.invalidCount).toBe(0);
+      restored.push(...parsed.records);
+    });
+
+    await deleteAllSessions();
+    const summary = await importSessionRecords(restored);
+    expect(summary.addedCount).toBe(3);
+    const loaded = await loadSession("session_big_0");
+    expect(loaded?.entries).toHaveLength(70);
+    expect(loaded?.entries[0]?.text).toBe(bigText);
+  }, 180000);
+
+  it("aborts a search when the caller cancels", async () => {
+    await saveSession(buildSession("session_search_abort", "stopped"));
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      searchSessions({
+        query: "법사위",
+        page: 1,
+        pageSize: 10,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("검색이 취소됐습니다.");
+    await expect(
+      searchSessionLineagesPage({
+        query: "법사위",
+        page: 1,
+        pageSize: 10,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("검색이 취소됐습니다.");
+    await expect(
+      listSessionLineagesPage({
+        page: 1,
+        pageSize: 10,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("기록 목록 조회가 취소됐습니다.");
+  });
+
+  it("supersedes a search only when the library shape changes", async () => {
+    await saveSession(buildSession("session_epoch_keep", "stopped"));
+
+    // 통상 저장은 형상을 바꾸지 않아 진행 중 검색을 유지한다.
+    const epochBefore = readSearchEpoch();
+    await saveSession(buildSession("session_epoch_other", "stopped"));
+    expect(readSearchEpoch()).toBe(epochBefore);
+    await expect(
+      searchSessions({ query: "법사위", page: 1, pageSize: 10 }),
+    ).resolves.toMatchObject({ totalCount: 2 });
+
+    // 가져오기·삭제는 형상을 바꿔 진행 중 검색을 무효화한다.
+    const epochBeforeImport = readSearchEpoch();
+    const importSummary = await importSessionRecords([
+      {
+        ...buildSession("session_epoch_imported", "stopped"),
+        createdAt: "2026-03-10T09:00:00.000Z",
+      },
+    ]);
+    expect(importSummary.addedCount).toBe(1);
+    expect(readSearchEpoch()).toBeGreaterThan(epochBeforeImport);
+
+    const epochBeforeDelete = readSearchEpoch();
+    await deleteSession("session_epoch_imported");
+    expect(readSearchEpoch()).toBeGreaterThan(epochBeforeDelete);
+  });
+
+  it("drops a search whose hydration overlaps a shape change", async () => {
+    await saveSession(buildSession("session_epoch_mid", "stopped"));
+
+    replayLoadHooks.push(async () => {
+      bumpSearchEpoch();
+    });
+
+    await expect(
+      searchSessions({ query: "법사위", page: 1, pageSize: 10 }),
+    ).rejects.toThrow(SearchSupersededError);
+    // 하이드레이션 도중 바뀐 형상은 다음 검색에 반영된다.
+    const recovered = await searchSessions({
+      query: "법사위",
+      page: 1,
+      pageSize: 10,
+    });
+    expect(recovered.totalCount).toBe(1);
   });
 
   it("does not resurrect a deleted session when replaying queued exit persist records", async () => {

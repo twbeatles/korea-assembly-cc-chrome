@@ -16,10 +16,12 @@ export {
   clearQueuedExitPersistRecord,
   clearQueuedExitPersistRecordsUpTo,
   recordQueuedReplayFailure,
+  recordQueuedReplayFailureForRecord,
 } from "./persist-recovery/index";
 export {
   addReplayDeadLetterSession,
   readPersistReplayDeadLetterSessionIds,
+  removeReplayDeadLetterSession,
   recordPageExitPersistAttempt,
   readPersistReplayDiagnostics,
   writePersistReplayDiagnostics,

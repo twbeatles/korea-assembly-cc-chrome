@@ -5,6 +5,7 @@ import { copyTextToClipboard } from "../../../shared/copy-utils";
 import type {
   ExportFormat,
   SessionRecord,
+  StoredSessionRecord,
 } from "../../../core/subtitle-models";
 import { sortSessionSegments } from "../../../core/session-lineage";
 import {
@@ -13,11 +14,14 @@ import {
 } from "../../../shared/download-errors";
 import {
   assertSessionLibraryTransferSizeWithinLimit,
+  extractBackupSplitInfo,
   parseSessionImportPayload,
+  summarizeBackupSplitGroups,
+  type ParsedBackupSplitInfo,
 } from "../../../storage/session-backup";
 import { getUtf8ByteLength } from "../../../shared/byte-size";
 import {
-  buildSessionLibraryBackupExport,
+  buildSessionLibraryBackupPartExports,
   importSessionRecords,
 } from "../../../storage/session-store";
 import { buildSessionImportMessage } from "../../history-view-state";
@@ -287,31 +291,57 @@ export function useHistoryTransfer({
     longTaskAbortControllerRef.current = controller;
 
     try {
-      const backupExport = await buildSessionLibraryBackupExport({
+      const partExports = await buildSessionLibraryBackupPartExports({
         signal: controller.signal,
         onProgress: updateLongTaskProgress,
       });
-      if (!backupExport.sessionCount) {
+      if (!partExports.sessionCount) {
         setMessage("백업할 기록이 없습니다.");
         return;
       }
 
-      updateLongTaskProgress({
-        kind: "backup",
-        phase: "download",
-        completed: backupExport.sessionCount,
-        total: backupExport.sessionCount,
-        message: `전체 JSON 백업 다운로드를 준비하고 있습니다. (${backupExport.sessionCount} / ${backupExport.sessionCount})`,
-      });
-      if (controller.signal.aborted) {
-        setMessage("전체 JSON 백업을 취소했습니다.");
-        return;
+      let completedParts = 0;
+      for (const [index, part] of partExports.parts.entries()) {
+        updateLongTaskProgress({
+          kind: "backup",
+          phase: "download",
+          completed: partExports.sessionCount,
+          total: partExports.sessionCount,
+          message:
+            partExports.totalParts > 1
+              ? `전체 JSON 백업 다운로드 중입니다. (파트 ${part.part} / ${part.total})`
+              : `전체 JSON 백업 다운로드를 준비하고 있습니다. (${partExports.sessionCount} / ${partExports.sessionCount})`,
+        });
+        if (controller.signal.aborted) {
+          setMessage("전체 JSON 백업을 취소했습니다.");
+          return;
+        }
+
+        try {
+          await downloadPageBlobExport(part.payload);
+        } catch (error) {
+          setMessage(
+            partExports.totalParts > 1
+              ? `전체 JSON 백업 ${completedParts}/${partExports.totalParts}개 파트를 저장했습니다. ${index + 1}번째 파트 저장에 실패했습니다: ${
+                  error instanceof Error
+                    ? error.message
+                    : "다운로드를 시작하지 못했습니다."
+                } 남은 파트는 다시 시도해주세요.`
+              : resolveDownloadErrorMessage(
+                  error,
+                  "전체 JSON 백업에 실패했습니다.",
+                  "library",
+                ),
+          );
+          return;
+        }
+        completedParts += 1;
       }
 
-      await downloadPageBlobExport(backupExport.payload);
-
       setMessage(
-        `저장된 기록 ${backupExport.sessionCount}건의 JSON 백업을 시작했습니다.`,
+        partExports.totalParts > 1
+          ? `저장된 기록 ${partExports.sessionCount}건을 ${partExports.totalParts}개 파일로 나눠 JSON 백업을 시작했습니다.`
+          : `저장된 기록 ${partExports.sessionCount}건의 JSON 백업을 시작했습니다.`,
       );
     } catch (error) {
       if (isAbortError(error)) {
@@ -347,9 +377,9 @@ export function useHistoryTransfer({
   const handleImportChange = async (
     event: React.ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file) {
+    if (!files.length) {
       return;
     }
     if (jsonTaskLocked()) {
@@ -357,67 +387,105 @@ export function useHistoryTransfer({
       return;
     }
 
-    const controller = beginLongTask("import", "JSON 파일을 읽고 있습니다.");
+    const controller = beginLongTask(
+      "import",
+      files.length > 1
+        ? `JSON 파일을 읽고 있습니다. (1 / ${files.length})`
+        : "JSON 파일을 읽고 있습니다.",
+    );
     longTaskAbortControllerRef.current = controller;
     let invalidCount = 0;
+    const records: StoredSessionRecord[] = [];
+    const failedFiles: string[] = [];
+    const splitInfos: ParsedBackupSplitInfo[] = [];
 
     try {
-      assertSessionLibraryTransferSizeWithinLimit(file.size, "JSON 가져오기");
-      const fileText = await readBlobTextWithProgress(file, {
-        signal: controller.signal,
-        onProgress: ({ completed, total }) => {
-          updateLongTaskProgress({
-            kind: "import",
-            phase: "read",
-            completed,
-            total,
-            message: total
-              ? `JSON 파일을 읽고 있습니다. (${completed} / ${total})`
-              : "JSON 파일을 읽고 있습니다.",
-          });
-        },
-      });
-      assertSessionLibraryTransferSizeWithinLimit(
-        getUtf8ByteLength(fileText),
-        "JSON 가져오기",
-      );
+      for (const [index, file] of files.entries()) {
+        const fileLabel = file.name || `파일 ${index + 1}`;
+        assertSessionLibraryTransferSizeWithinLimit(file.size, "JSON 가져오기");
+        const fileText = await readBlobTextWithProgress(file, {
+          signal: controller.signal,
+          onProgress: ({ completed, total }) => {
+            updateLongTaskProgress({
+              kind: "import",
+              phase: "read",
+              completed: index,
+              total: files.length,
+              message:
+                files.length > 1
+                  ? `JSON 파일을 읽고 있습니다. (${index + 1} / ${files.length})`
+                  : total
+                    ? `JSON 파일을 읽고 있습니다. (${completed} / ${total})`
+                    : "JSON 파일을 읽고 있습니다.",
+            });
+          },
+        });
+        assertSessionLibraryTransferSizeWithinLimit(
+          getUtf8ByteLength(fileText),
+          "JSON 가져오기",
+        );
+        if (controller.signal.aborted) {
+          setMessage("JSON 가져오기를 취소했습니다.");
+          return;
+        }
 
-      updateLongTaskProgress({
-        kind: "import",
-        phase: "parse",
-        completed: 0,
-        total: 0,
-        message: "JSON 내용을 해석하고 있습니다.",
-      });
-      const parsed = JSON.parse(fileText) as unknown;
-      if (controller.signal.aborted) {
-        setMessage("JSON 가져오기를 취소했습니다.");
+        updateLongTaskProgress({
+          kind: "import",
+          phase: "sanitize",
+          completed: index,
+          total: files.length,
+          message:
+            files.length > 1
+              ? `가져올 기록을 정리하고 있습니다. (${index + 1} / ${files.length})`
+              : "가져올 기록을 정리하고 있습니다.",
+        });
+        try {
+          const parsed = JSON.parse(fileText) as unknown;
+          const importPayload = parseSessionImportPayload(parsed);
+          records.push(...importPayload.records);
+          invalidCount += importPayload.invalidCount;
+          const splitInfo = extractBackupSplitInfo(parsed);
+          if (splitInfo) {
+            splitInfos.push(splitInfo);
+          }
+        } catch (error) {
+          if (isAbortError(error) || controller.signal.aborted) {
+            throw error;
+          }
+          failedFiles.push(
+            `${fileLabel}(${error instanceof Error ? error.message : "형식이 올바르지 않습니다."})`,
+          );
+        }
+      }
+
+      if (!records.length && invalidCount === 0) {
+        setMessage(
+          failedFiles.length
+            ? `JSON 가져오기에 실패했습니다: ${failedFiles.join(", ")}`
+            : "가져올 기록이 없습니다.",
+        );
         return;
       }
 
-      updateLongTaskProgress({
-        kind: "import",
-        phase: "sanitize",
-        completed: 0,
-        total: 0,
-        message: "가져올 기록을 정리하고 있습니다.",
-      });
-      const importPayload = parseSessionImportPayload(parsed);
-      invalidCount = importPayload.invalidCount;
-      if (!importPayload.records.length && importPayload.invalidCount === 0) {
-        setMessage("가져올 기록이 없습니다.");
-        return;
+      const suffixNotes: string[] = [];
+      for (const group of summarizeBackupSplitGroups(splitInfos)) {
+        if (!group.complete) {
+          suffixNotes.push(
+            `분할 백업 그룹 ${group.groupId}의 ${group.parts.length}/${group.total}개 파트만 확인되어 일부 기록이 누락됐을 수 있습니다(확인된 파트: ${group.parts.join(", ")}).`,
+          );
+        }
       }
+      if (failedFiles.length) {
+        suffixNotes.push(`읽지 못한 파일: ${failedFiles.join(", ")}.`);
+      }
+      const suffix = suffixNotes.length ? ` ${suffixNotes.join(" ")}` : "";
 
-      const summary = await importSessionRecords(importPayload.records, {
+      const summary = await importSessionRecords(records, {
         signal: controller.signal,
         onProgress: updateLongTaskProgress,
       });
       requestRefresh(
-        buildSessionImportMessage({
-          ...summary,
-          invalidCount: importPayload.invalidCount,
-        }),
+        `${buildSessionImportMessage({ ...summary, invalidCount })}${suffix}`,
       );
     } catch (error) {
       if (isAbortError(error)) {

@@ -10,9 +10,18 @@ export {
   updateSessionContent,
 } from "./mutations";
 export { loadSession, loadSessionsByIds } from "../load-session";
+export { buildSessionLineageSummaries } from "../lineage-helpers";
+export {
+  SearchSupersededError,
+  readSearchEpoch,
+  bumpSearchEpoch,
+  throwIfSearchSuperseded,
+  resetSearchEpochForTests,
+} from "../search-epoch";
 export {
   getSessionLibraryOverview,
   buildSessionLibraryBackupExport,
+  buildSessionLibraryBackupPartExports,
   listSessions,
   listSessionLineageSegments,
   listSessionsPage,

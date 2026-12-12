@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { filterEntriesByQuery } from "../../../shared/copy-utils";
+import { matchesMinimumSearchLength } from "../../../storage/session-store/search-helpers";
 import type { SessionRecord } from "../../../core/subtitle-models";
 import {
   cloneEntry,
@@ -54,7 +55,10 @@ export function useHistoryEntries({
   const [splitDraft, setSplitDraft] = useState("");
 
   const filteredEntries = useMemo(
-    () => filterEntriesByQuery(displaySession?.entries ?? [], searchQuery),
+    () =>
+      matchesMinimumSearchLength(searchQuery)
+        ? filterEntriesByQuery(displaySession?.entries ?? [], searchQuery)
+        : [...(displaySession?.entries ?? [])],
     [displaySession, searchQuery],
   );
   const checkedEntryIdSet = useMemo(

@@ -33,6 +33,7 @@ import {
   highlightLatestCommittedEntry,
   openDiagnosticsPage,
   openHistoryPage,
+  openLastStoppedHistoryPage,
   openOptionsPage,
   saveAndStartNewSession,
   saveCurrentSessionSnapshot,
@@ -223,6 +224,17 @@ export function mountInPagePanel(ctx: RuntimeCoreContext): void {
           error instanceof Error
             ? error.message
             : "저장된 기록 화면을 열지 못했습니다.",
+          error,
+        );
+      });
+    },
+    onOpenLastStoppedHistory: () => {
+      void openLastStoppedHistoryPage(ctx).catch((error: unknown) => {
+        reportRuntimeError(
+          ctx,
+          error instanceof Error
+            ? error.message
+            : "종료한 회의 기록을 열지 못했습니다.",
           error,
         );
       });

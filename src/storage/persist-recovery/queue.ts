@@ -221,6 +221,61 @@ export async function recordQueuedReplayFailure(
   return 0;
 }
 
+/**
+ * replay 시도 시점의 큐 리비전과 현재 durable 항목을 비교해 실패 횟수를 누적한다.
+ * 시도 이후 더 최신 스냅샷이 적재됐으면(compare > 0) 새 항목의 카운터를 건드리지 않고
+ * 현재 횟수를 그대로 반환한다. 같은 리비전일 때만 1회 누적한다.
+ */
+export async function recordQueuedReplayFailureForRecord(
+  attempted: QueuedExitPersistRecord,
+): Promise<number> {
+  const sessionId = attempted?.sessionId;
+  if (!sessionId) {
+    return 0;
+  }
+
+  const currentMemory = memoryQueuedRecords.get(sessionId);
+  let stored: QueuedExitPersistRecord | null = null;
+  if (hasChromeStorageLocal()) {
+    try {
+      const snapshot = await chrome.storage.local.get(
+        getQueuedRecordStorageKey(sessionId),
+      );
+      stored =
+        sanitizeQueuedRecord(snapshot[getQueuedRecordStorageKey(sessionId)]) ??
+        null;
+    } catch {
+      stored = null;
+    }
+  }
+
+  const candidate =
+    stored ?? (currentMemory ? cloneQueuedRecord(currentMemory) : null);
+  if (!candidate) {
+    return 0;
+  }
+
+  // 시도본보다 최신 항목이 있으면 새 항목의 실패 횟수를 보존한다.
+  if (compareQueuedRecordFreshness(candidate, attempted) > 0) {
+    memoryQueuedRecords.set(sessionId, cloneQueuedRecord(candidate));
+    return candidate.failedAttempts;
+  }
+
+  const attempts = candidate.failedAttempts + 1;
+  const next = cloneQueuedRecord({ ...candidate, failedAttempts: attempts });
+  memoryQueuedRecords.set(sessionId, cloneQueuedRecord(next));
+  if (hasChromeStorageLocal()) {
+    try {
+      await chrome.storage.local.set({
+        [getQueuedRecordStorageKey(sessionId)]: cloneQueuedRecord(next),
+      });
+    } catch {
+      // best-effort: 메모리 카운터는 유지한다.
+    }
+  }
+  return attempts;
+}
+
 export async function clearQueuedExitPersistRecord(
   sessionId: string,
 ): Promise<void> {

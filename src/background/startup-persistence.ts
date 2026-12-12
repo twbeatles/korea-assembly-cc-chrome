@@ -10,6 +10,7 @@ import {
 import type {
   PersistReplayDiagnostics,
   PersistReplaySummary,
+  ReplayQueuedExitPersistOptions,
   StartupCleanupSummary,
 } from "../storage/types";
 import { createStartupPersistenceGuard } from "./startup-persistence-guard";
@@ -20,8 +21,31 @@ export interface StartupPersistenceResult {
   replaySummary: PersistReplaySummary;
 }
 
+export interface PersistReplayOnlyResult {
+  diagnostics: PersistReplayDiagnostics;
+  replaySummary: PersistReplaySummary;
+}
+
 const startupPersistenceGuard =
   createStartupPersistenceGuard<StartupPersistenceResult>();
+
+const manualReplayGuard =
+  createStartupPersistenceGuard<PersistReplayOnlyResult>();
+
+/**
+ * 자동 replay 와 수동 재시도를 직렬화하는 체인. 같은 큐를 두 실행이
+ * 동시에 읽고 정리하는 경합을 막는다.
+ */
+let replayChain: Promise<unknown> = Promise.resolve();
+
+function chainReplay<T>(task: () => Promise<T>): Promise<T> {
+  const next = replayChain.then(task, task);
+  replayChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 async function runStartupPersistenceMaintenanceOnce(
   dependencies: {
@@ -58,7 +82,7 @@ async function runStartupPersistenceMaintenanceOnce(
   let lastCleanupError: string | null = null;
 
   try {
-    replaySummary = await replay();
+    replaySummary = await chainReplay(() => replay());
   } catch (error) {
     lastReplayError =
       error instanceof Error
@@ -125,7 +149,103 @@ export async function runStartupPersistenceMaintenance(
   });
 }
 
+/** 한 번의 수동 재시도에서 처리할 최대 스냅샷 수. */
+export const MANUAL_REPLAY_DEFAULT_LIMIT = 25;
+
+async function runPersistReplayOnlyOnce(
+  dependencies: {
+    replay?: typeof replayQueuedExitPersistRecords;
+    readDiagnostics?: typeof readPersistReplayDiagnostics;
+    writeDiagnostics?: typeof writePersistReplayDiagnostics;
+    now?: () => string;
+    replayOptions?: ReplayQueuedExitPersistOptions;
+  } = {},
+): Promise<PersistReplayOnlyResult> {
+  const replay = dependencies.replay ?? replayQueuedExitPersistRecords;
+  const readDiagnostics =
+    dependencies.readDiagnostics ?? readPersistReplayDiagnostics;
+  const writeDiagnostics =
+    dependencies.writeDiagnostics ?? writePersistReplayDiagnostics;
+  const now = dependencies.now ?? (() => new Date().toISOString());
+
+  let replaySummary: PersistReplaySummary = {
+    queuedCount: 0,
+    replayedCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+  };
+  let lastReplayError: string | null = null;
+
+  try {
+    // 수동 재시도는 재시도 중단 항목까지 다시 시도한다.
+    replaySummary = await chainReplay(() =>
+      replay({
+        limit: MANUAL_REPLAY_DEFAULT_LIMIT,
+        includeDeadLetter: true,
+        ...dependencies.replayOptions,
+      }),
+    );
+  } catch (error) {
+    lastReplayError =
+      error instanceof Error
+        ? error.message
+        : "queued exit persistence replay failed";
+  }
+
+  const existingDiagnostics = await readDiagnostics().catch(() =>
+    createEmptyPersistReplayDiagnostics(),
+  );
+  const diagnostics: PersistReplayDiagnostics = {
+    ...existingDiagnostics,
+    lastReplayAt: now(),
+    lastReplayQueuedCount: replaySummary.queuedCount,
+    lastReplayReplayedCount: replaySummary.replayedCount,
+    lastReplaySkippedCount: replaySummary.skippedCount,
+    lastReplayFailedCount: replaySummary.failedCount,
+    lastReplayError,
+    lastError:
+      lastReplayError ??
+      existingDiagnostics.lastCleanupError ??
+      existingDiagnostics.lastPageExitPersistError ??
+      existingDiagnostics.lastQueueWriteError ??
+      null,
+  };
+  await writeDiagnostics(diagnostics);
+
+  return {
+    replaySummary,
+    diagnostics,
+  };
+}
+
+/**
+ * Options 「저장 복구 상태」의 「복구 다시 시도」용 진입점.
+ * running 정리 전체를 호출하지 않고 replay 만 수행한다.
+ * 자동 replay 와 같은 체인으로 직렬화하고, 짧은 창의 중복 클릭은 coalesce한다.
+ */
+export async function runPersistReplayOnly(
+  dependencies: {
+    replay?: typeof replayQueuedExitPersistRecords;
+    readDiagnostics?: typeof readPersistReplayDiagnostics;
+    writeDiagnostics?: typeof writePersistReplayDiagnostics;
+    now?: () => string;
+    replayOptions?: ReplayQueuedExitPersistOptions;
+    /** 테스트에서 debounce 우회 */
+    bypassDebounce?: boolean;
+  } = {},
+): Promise<PersistReplayOnlyResult> {
+  if (dependencies.bypassDebounce) {
+    return runPersistReplayOnlyOnce(dependencies);
+  }
+
+  return manualReplayGuard.run({
+    run: () => runPersistReplayOnlyOnce(dependencies),
+  });
+}
+
 /** 테스트 전용 */
 export function resetStartupPersistenceGuardForTests(): void {
   startupPersistenceGuard.resetForTests();
+  manualReplayGuard.resetForTests();
+  replayChain = Promise.resolve();
 }

@@ -54,6 +54,7 @@ import {
   maybeEmitSegmentCapacityWarning,
   openDiagnosticsPage,
   openHistoryPage,
+  openLastStoppedHistoryPage,
   openOptionsPage,
   saveAndStartNewSession,
   saveCurrentSessionSnapshot,
@@ -299,6 +300,32 @@ describe("runtime-core session commands", () => {
     expect(ctx.panelNotice).toBe("상태 확인 화면을 열었습니다.");
 
     expect(sendRuntimeMessage).toHaveBeenCalledTimes(3);
+  });
+
+  it("opens the last stopped meeting with its lineage and segment", async () => {
+    const ctx = createRuntimeCoreContext();
+    ctx.lastStoppedHistoryTarget = {
+      lineageId: "lineage_stop",
+      sessionId: "session_stop_seg2",
+    };
+
+    await openLastStoppedHistoryPage(ctx);
+
+    expect(sendRuntimeMessage).toHaveBeenCalledWith({
+      type: "OPEN_HISTORY_PAGE",
+      lineageId: "lineage_stop",
+      sessionId: "session_stop_seg2",
+    });
+    expect(ctx.panelNotice).toBe("종료한 회의 기록을 열었습니다.");
+  });
+
+  it("does not open a meeting page when no stopped session was saved", async () => {
+    const ctx = createRuntimeCoreContext();
+
+    await openLastStoppedHistoryPage(ctx);
+
+    expect(sendRuntimeMessage).not.toHaveBeenCalled();
+    expect(ctx.panelNotice).toBe("수집 종료 후 저장된 회의가 없습니다.");
   });
 
   it("throws when opening a page fails in the background", async () => {

@@ -341,6 +341,13 @@ button.secondary:hover:not(:disabled) {
   color: var(--navy-500);
 }
 
+.session-item small.search-hit {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--navy-700);
+}
+
 .session-pagination {
   display: flex;
   align-items: center;
@@ -750,6 +757,12 @@ summary:focus-visible {
 
 .entry-card.speaker-secondary {
   border-left-color: #1e1e1e;
+}
+
+.entry-card.entry-focus {
+  outline: 2px solid #237c93;
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .entry-card .speaker-badge {

@@ -87,11 +87,19 @@ export type StoredSessionRecord = Omit<
     >
   >;
 
+export interface SessionBackupSplitInfo {
+  groupId: string;
+  part: number;
+  total: number;
+}
+
 export interface SessionBackupBundle {
   kind: string;
   version: string;
   exportedAt: string;
   sessions: SessionRecord[];
+  /** 분할 백업 파트 표시. 없으면 단일 파일 백업이다. 구버전 가져오기는 무시한다. */
+  split?: SessionBackupSplitInfo;
 }
 
 export interface SessionState {

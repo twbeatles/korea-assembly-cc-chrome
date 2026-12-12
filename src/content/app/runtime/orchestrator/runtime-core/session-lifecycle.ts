@@ -176,6 +176,7 @@ export function resetRuntimeState(ctx: RuntimeCoreContext): void {
   ctx.queuedSegmentRolloverEvents = [];
   ctx.segmentRolloverInFlight = false;
   setPersistabilityState(ctx, "idle");
+  ctx.lastStoppedHistoryTarget = null;
   ctx.state = createResetSessionState(
     window.location.href,
     document.title,

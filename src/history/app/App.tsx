@@ -1,6 +1,9 @@
+import { useRef, useState } from "react";
+
 import {
   deleteAllSessions,
   getSessionLibraryOverview,
+  listSessionLineageSegments,
 } from "../../storage/session-store";
 import {
   buildDeleteAllFailureMessage,
@@ -25,6 +28,12 @@ import { SessionDetailPanel } from "./sections/SessionDetailPanel";
  */
 export default function App() {
   const library = useHistoryLibrary();
+  const [focusedEntry, setFocusedEntry] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
+  const focusRequestKeyRef = useRef(0);
+  const latestSelectRequestRef = useRef("");
   const detail = useHistoryDetail({
     selectedSession: library.selectedSession,
     setSelectedSession: library.setSelectedSession,
@@ -94,11 +103,53 @@ export default function App() {
         library.pageLineages.find(
           (lineage) => lineage.lineageId === lineageId,
         ) ?? null;
+      latestSelectRequestRef.current = lineageId;
       library.setSelectedId(lineageId);
       library.setSelectedLineageSummary(nextSelectedLineage);
       library.setSelectedSession(
         nextSelectedLineage?.representativeSession ?? null,
       );
+      setFocusedEntry(null);
+
+      // 전체 검색의 일치 자막으로 이동한다. 제목·태그만 일치하면 기존 상세를 연다.
+      const hit = library.searchHits[lineageId];
+      if (!hit?.entryId) {
+        return;
+      }
+      if (entries.editingEntryId || entries.splitEntryId) {
+        library.setMessage(
+          "수정 중인 자막이 있어 일치 자막으로 이동하지 않았습니다.",
+        );
+        return;
+      }
+      try {
+        const segments = await listSessionLineageSegments(lineageId);
+        if (latestSelectRequestRef.current !== lineageId) {
+          return;
+        }
+        const target =
+          segments.find((session) => session.id === hit.sessionId) ?? null;
+        if (!target) {
+          library.setMessage("일치한 분할을 찾지 못해 대표 기록을 열었습니다.");
+          return;
+        }
+        if (target.id !== nextSelectedLineage?.representativeSession?.id) {
+          library.setSelectedSession(target);
+        }
+        if (!target.entries.some((entry) => entry.id === hit.entryId)) {
+          library.setMessage(
+            "일치한 자막이 삭제·병합되어 해당 분할을 열었습니다.",
+          );
+          return;
+        }
+        focusRequestKeyRef.current += 1;
+        setFocusedEntry({
+          id: hit.entryId,
+          key: focusRequestKeyRef.current,
+        });
+      } catch {
+        // 대표 기록은 유지하고 세그먼트 이동만 생략한다.
+      }
     })();
   };
 
@@ -121,6 +172,8 @@ export default function App() {
         return;
       }
 
+      latestSelectRequestRef.current = detail.selectedLineageId;
+      setFocusedEntry(null);
       library.setSelectedSession(nextSelectedSession);
     })();
   };
@@ -209,6 +262,7 @@ export default function App() {
       <section className="layout">
         <SessionListPanel
           pageLineages={library.pageLineages}
+          searchHits={library.searchHits}
           totalSessionCount={library.totalSessionCount}
           checkedIds={library.checkedIds}
           checkedIdSet={library.checkedIdSet}
@@ -269,6 +323,7 @@ export default function App() {
           hasUnsavedMetadata={detail.hasUnsavedMetadata}
           hasUnsavedSessionDraft={detail.hasUnsavedSessionDraft}
           searchQuery={detail.searchQuery}
+          focusedEntry={focusedEntry}
           filteredEntries={entries.filteredEntries}
           selectedEntries={entries.selectedEntries}
           checkedEntryIds={entries.checkedEntryIds}

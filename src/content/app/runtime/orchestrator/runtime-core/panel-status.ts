@@ -202,6 +202,7 @@ export function updateInPagePanel(ctx: RuntimeCoreContext): void {
       livePreviewText: getLivePreviewTextForDisplay(ctx),
       liveRows: getPanelLiveRows(ctx),
       canClearSession: canClearCurrentSession(ctx, showNotice),
+      canOpenLastStoppedHistory: ctx.lastStoppedHistoryTarget !== null,
     }),
   );
 }

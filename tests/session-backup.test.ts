@@ -2,9 +2,12 @@ import type { SessionRecord } from "../src/core/subtitle-models";
 import {
   buildSessionBackupBundle,
   buildSessionBackupFilename,
+  buildSessionBackupPartFilename,
+  extractBackupSplitInfo,
   parseSessionImportPayload,
   SESSION_BACKUP_KIND,
   SESSION_BACKUP_VERSION,
+  summarizeBackupSplitGroups,
 } from "../src/storage/session-backup";
 
 function buildSession(id: string, updatedAt: string): SessionRecord {
@@ -119,6 +122,62 @@ describe("session backup helpers", () => {
     expect(() => parseSessionImportPayload({ sessions: [] })).toThrow(
       "가져온 JSON 형식이 올바르지 않습니다.",
     );
+  });
+
+  it("keeps split part markers readable to old importers", () => {
+    const part = {
+      kind: SESSION_BACKUP_KIND,
+      version: SESSION_BACKUP_VERSION,
+      exportedAt: "2026-03-12T12:30:45.000Z",
+      split: { groupId: "20260312T123000_abcdef12", part: 1, total: 2 },
+      sessions: [buildSession("session_part", "2026-03-12T12:00:00.000Z")],
+    };
+
+    const parsed = parseSessionImportPayload(part);
+    expect(parsed.records).toHaveLength(1);
+    expect(parsed.records[0].id).toBe("session_part");
+    expect(parsed.invalidCount).toBe(0);
+    expect(extractBackupSplitInfo(part)).toEqual({
+      groupId: "20260312T123000_abcdef12",
+      part: 1,
+      total: 2,
+    });
+  });
+
+  it("builds distinct part filenames for a split group", () => {
+    const exportedAt = new Date("2026-03-12T12:30:45.000Z");
+    expect(buildSessionBackupFilename(exportedAt)).toBe(
+      "assembly_subtitle_backup_20260312_123045.json",
+    );
+    expect(buildSessionBackupPartFilename(exportedAt, 1, 2)).toBe(
+      "assembly_subtitle_backup_20260312_123045_part01of02.json",
+    );
+    expect(buildSessionBackupPartFilename(exportedAt, 2, 2)).toBe(
+      "assembly_subtitle_backup_20260312_123045_part02of02.json",
+    );
+  });
+
+  it("rejects malformed split markers and reports missing parts", () => {
+    expect(extractBackupSplitInfo(undefined)).toBeNull();
+    expect(
+      extractBackupSplitInfo({ groupId: "g", part: 0, total: 2 }),
+    ).toBeNull();
+    expect(
+      extractBackupSplitInfo({ groupId: "g", part: 3, total: 2 }),
+    ).toBeNull();
+    expect(
+      extractBackupSplitInfo({ groupId: "  ", part: 1, total: 1 }),
+    ).toBeNull();
+
+    const groups = summarizeBackupSplitGroups([
+      { groupId: "g1", part: 1, total: 3 },
+      { groupId: "g1", part: 3, total: 3 },
+      { groupId: "g2", part: 1, total: 1 },
+    ]);
+    expect(groups).toEqual([
+      { groupId: "g1", total: 3, parts: [1, 3], complete: false },
+      { groupId: "g2", total: 1, parts: [1], complete: true },
+    ]);
   });
 
   it("treats empty session ids as invalid import records", () => {

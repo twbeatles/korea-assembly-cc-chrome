@@ -2,7 +2,10 @@ import {
   isSupportedAssemblySiteUrl,
   OFFSCREEN_DOCUMENT_PATH,
 } from "../shared/constants";
-import { runStartupPersistenceMaintenance } from "./startup-persistence";
+import {
+  runPersistReplayOnly,
+  runStartupPersistenceMaintenance,
+} from "./startup-persistence";
 import { saveSettings } from "../storage/settings-store";
 import { createBlobDownloadTracker } from "./blob-download-tracker";
 import {
@@ -221,10 +224,25 @@ async function injectConfiguredContentScripts(tabId: number): Promise<void> {
   }
 }
 
-async function openHistoryPage(): Promise<void> {
+async function openHistoryPage(target?: {
+  lineageId?: string;
+  sessionId?: string;
+}): Promise<void> {
+  const params = new URLSearchParams();
+  if (target?.lineageId) {
+    params.set("lineageId", target.lineageId);
+  }
+  if (target?.sessionId) {
+    params.set("sessionId", target.sessionId);
+  }
+  const query = params.toString();
   await callbackPromise((callback) =>
     chrome.tabs.create(
-      { url: chrome.runtime.getURL("history.html") },
+      {
+        url: chrome.runtime.getURL(
+          query ? `history.html?${query}` : "history.html",
+        ),
+      },
       callback,
     ),
   );
@@ -457,6 +475,10 @@ async function handleMessage(
     exportSessionRecordData: exportSessionData,
     exportSessionLineageData,
     downloadExport,
+    retryPersistReplay: async () => {
+      const result = await runPersistReplayOnly();
+      return result.replaySummary;
+    },
     openHistoryPage,
     openOptionsPage,
     openSidePanel,

@@ -14,9 +14,23 @@ import {
   selectAllSessionIds,
   toggleSelectedEntryId,
   toggleSelectedSessionId,
+  parseHistoryDeepLinkTarget,
 } from "../src/history/history-view-state";
 
 describe("history view state helpers", () => {
+  it("parses history deep-link targets from the entry url", () => {
+    expect(
+      parseHistoryDeepLinkTarget(
+        "?lineageId=lineage_stop&sessionId=session_stop_seg2",
+      ),
+    ).toEqual({ lineageId: "lineage_stop", sessionId: "session_stop_seg2" });
+    expect(parseHistoryDeepLinkTarget("?lineageId=lineage_stop")).toEqual({
+      lineageId: "lineage_stop",
+    });
+    expect(parseHistoryDeepLinkTarget("")).toBeNull();
+    expect(parseHistoryDeepLinkTarget("?lineageId=%20%20")).toBeNull();
+  });
+
   it("keeps the current selection only when the session still exists", () => {
     expect(
       resolveSelectedSessionId("session_2", [

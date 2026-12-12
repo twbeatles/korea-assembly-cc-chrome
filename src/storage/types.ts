@@ -58,6 +58,7 @@ export interface SessionPageOptions {
   page: number;
   pageSize: number;
   starredOnly?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface SessionPageResult {
@@ -65,6 +66,16 @@ export interface SessionPageResult {
   totalCount: number;
   page: number;
   pageSize: number;
+}
+
+export interface SessionLineageSearchHit {
+  /** 일치한 세그먼트 세션 id. 편집·내보내기 범위(전체 lineage)와 구분된다. */
+  sessionId: string;
+  /** 본문·자막 메모 일치 시에만 존재한다. */
+  entryId?: string;
+  field: SessionSearchHit["field"];
+  snippet: string;
+  segmentNumber?: number;
 }
 
 export interface SessionLineageSummary {
@@ -92,6 +103,11 @@ export interface SessionLineagePageResult {
   totalCount: number;
   page: number;
   pageSize: number;
+}
+
+export interface SessionLineageSearchPageResult extends SessionLineagePageResult {
+  /** lineageId → 대표 일치 정보. 일치 없는 lineage는 키가 없다. */
+  hits: Record<string, SessionLineageSearchHit>;
 }
 
 export interface SessionExportOptions {
@@ -144,6 +160,7 @@ export interface SessionSearchOptions {
   highlightedOnly?: boolean;
   page: number;
   pageSize: number;
+  signal?: AbortSignal;
 }
 
 export interface SessionSearchPageResult {
@@ -194,6 +211,13 @@ export interface PersistReplaySummary {
   failedCount: number;
 }
 
+export interface ReplayQueuedExitPersistOptions {
+  /** 한 번의 작업에서 처리할 최대 스냅샷 수. 미지정 시 모두 처리한다. */
+  limit?: number;
+  /** true 이면 재시도 중단(dead-letter) 항목도 다시 시도한다. 수동 복구용. */
+  includeDeadLetter?: boolean;
+}
+
 export interface PersistReplayDiagnostics {
   lastReplayAt: string | null;
   lastReplayQueuedCount: number;
@@ -241,8 +265,28 @@ export interface LibraryBackupExport {
   payload: ExportPayload;
 }
 
+export interface LibraryBackupPartExport {
+  part: number;
+  total: number;
+  sessionCount: number;
+  payload: ExportPayload;
+}
+
+export interface LibraryBackupPartExports {
+  groupId: string;
+  totalParts: number;
+  sessionCount: number;
+  parts: LibraryBackupPartExport[];
+}
+
 export interface SessionStoreApi {
-  saveSession: (session: SessionRecord) => Promise<SessionRecord>;
+  saveSession: (
+    session: SessionRecord,
+    options?: {
+      clearQueuedUpToUpdatedAt?: string;
+      preserveTimestamps?: boolean;
+    },
+  ) => Promise<SessionRecord>;
   upsertSessionRecord: (session: SessionRecord) => Promise<SessionRecord>;
   updateSessionMetadata: (
     sessionId: string,
@@ -266,6 +310,9 @@ export interface SessionStoreApi {
   buildSessionLibraryBackupExport: (
     options?: BuildSessionLibraryBackupExportOptions,
   ) => Promise<LibraryBackupExport>;
+  buildSessionLibraryBackupPartExports: (
+    options?: BuildSessionLibraryBackupExportOptions,
+  ) => Promise<LibraryBackupPartExports>;
   deleteSession: (id: string) => Promise<void>;
   deleteSessionLineage: (lineageId: string) => Promise<void>;
   deleteAllSessions: () => Promise<void>;
@@ -274,7 +321,9 @@ export interface SessionStoreApi {
     patch: SessionMetadataPatch,
   ) => Promise<SessionRecord[]>;
   updateRunningSession: (session: SessionRecord) => Promise<SessionRecord>;
-  replayQueuedExitPersistRecords: () => Promise<PersistReplaySummary>;
+  replayQueuedExitPersistRecords: (
+    options?: ReplayQueuedExitPersistOptions,
+  ) => Promise<PersistReplaySummary>;
   importSessionRecords: (
     sessions: StoredSessionRecord[],
     options?: ImportSessionRecordsOptions,

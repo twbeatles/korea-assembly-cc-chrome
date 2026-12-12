@@ -1,13 +1,29 @@
 /**
  * History 좌측 세션(lineage) 목록 패널
  */
-import type { SessionLineageSummary } from "../../../storage/types";
+import type {
+  SessionLineageSearchHit,
+  SessionLineageSummary,
+} from "../../../storage/types";
+
+const SEARCH_HIT_FIELD_LABELS: Record<
+  SessionLineageSearchHit["field"],
+  string
+> = {
+  title: "제목",
+  committeeName: "위원회",
+  note: "메모",
+  tag: "태그",
+  category: "분류",
+  entry: "자막",
+};
 import { getPersistedStatusLabel } from "../../../shared/ui-labels";
 import { formatDate } from "../helpers";
 import { HISTORY_PAGE_SIZE } from "../helpers";
 
 export interface SessionListPanelProps {
   pageLineages: SessionLineageSummary[];
+  searchHits: Record<string, SessionLineageSearchHit>;
   totalSessionCount: number;
   checkedIds: string[];
   checkedIdSet: Set<string>;
@@ -35,6 +51,7 @@ export interface SessionListPanelProps {
 export function SessionListPanel(props: SessionListPanelProps) {
   const {
     pageLineages,
+    searchHits,
     totalSessionCount,
     checkedIds,
     checkedIdSet,
@@ -138,6 +155,22 @@ export function SessionListPanel(props: SessionListPanelProps) {
                     </span>
                   ) : null}
                 </div>
+                {searchHits[lineage.lineageId] ? (
+                  <small className="search-hit">
+                    {searchHits[lineage.lineageId]?.entryId
+                      ? `일치 자막${
+                          (searchHits[lineage.lineageId]?.segmentNumber ?? 1) >
+                          1
+                            ? ` · 분할 ${searchHits[lineage.lineageId]?.segmentNumber}`
+                            : ""
+                        }: ${searchHits[lineage.lineageId]?.snippet}`
+                      : `일치 항목(${
+                          SEARCH_HIT_FIELD_LABELS[
+                            searchHits[lineage.lineageId]?.field ?? "title"
+                          ]
+                        }): ${searchHits[lineage.lineageId]?.snippet}`}
+                  </small>
+                ) : null}
                 <span>{formatDate(lineage.startedAt)}</span>
                 <small>
                   {lineage.subtitleCount.toLocaleString("ko-KR")}문장 ·{" "}

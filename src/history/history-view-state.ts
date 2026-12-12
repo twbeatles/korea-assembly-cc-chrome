@@ -113,6 +113,29 @@ export function resolveSelectedSessionIds(
   return currentSelectedIds.filter((id) => availableIds.has(id));
 }
 
+export interface HistoryDeepLinkTarget {
+  lineageId: string;
+  sessionId?: string;
+}
+
+/** History 진입 URL(?lineageId=&sessionId=)의 회의 지정 입력을 읽는다. */
+export function parseHistoryDeepLinkTarget(
+  search: string,
+): HistoryDeepLinkTarget | null {
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(search);
+  } catch {
+    return null;
+  }
+  const lineageId = (params.get("lineageId") ?? "").trim();
+  if (!lineageId) {
+    return null;
+  }
+  const sessionId = (params.get("sessionId") ?? "").trim();
+  return sessionId ? { lineageId, sessionId } : { lineageId };
+}
+
 export function toggleSelectedSessionId(
   currentSelectedIds: string[],
   sessionId: string,

@@ -25,32 +25,42 @@ const settingsStoreMocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
 }));
 
-const sessionStoreMocks = vi.hoisted(() => ({
-  buildSessionLibraryBackupExport: vi.fn(),
-  closeOrphanedRunningSessions: vi.fn(async () => ({
-    detectedCount: 0,
-    closedCount: 0,
-    failedCount: 0,
-  })),
-  deleteAllSessions: vi.fn(),
-  deleteSessionLineage: vi.fn(),
-  deleteSession: vi.fn(),
-  exportSessionData: vi.fn(),
-  filterSessionEntriesByTimeRange: vi.fn(() => undefined),
-  getSessionLibraryOverview: vi.fn(),
-  importSessionRecords: vi.fn(),
-  listSessionLineagesPage: vi.fn(),
-  listSessionLineageSegments: vi.fn(),
-  listSessionsPage: vi.fn(),
-  loadSession: vi.fn(),
-  loadSessionsByIds: vi.fn(),
-  searchSessionLineagesPage: vi.fn(),
-  searchSessions: vi.fn(),
-  SESSION_NOTE_MAX_LENGTH: 4096,
-  updateSessionContent: vi.fn(),
-  updateSessionMetadata: vi.fn(),
-  updateSessionLineageMetadata: vi.fn(),
-}));
+const sessionStoreMocks = vi.hoisted(() => {
+  class SearchSupersededError extends Error {
+    constructor(message = "검색 중에 기록 목록이 바뀌어 검색을 중단했습니다.") {
+      super(message);
+      this.name = "SearchSupersededError";
+    }
+  }
+  return {
+    SearchSupersededError,
+    buildSessionLibraryBackupExport: vi.fn(),
+    buildSessionLibraryBackupPartExports: vi.fn(),
+    closeOrphanedRunningSessions: vi.fn(async () => ({
+      detectedCount: 0,
+      closedCount: 0,
+      failedCount: 0,
+    })),
+    deleteAllSessions: vi.fn(),
+    deleteSessionLineage: vi.fn(),
+    deleteSession: vi.fn(),
+    exportSessionData: vi.fn(),
+    filterSessionEntriesByTimeRange: vi.fn(() => undefined),
+    getSessionLibraryOverview: vi.fn(),
+    importSessionRecords: vi.fn(),
+    listSessionLineagesPage: vi.fn(),
+    listSessionLineageSegments: vi.fn(),
+    listSessionsPage: vi.fn(),
+    loadSession: vi.fn(),
+    loadSessionsByIds: vi.fn(),
+    searchSessionLineagesPage: vi.fn(),
+    searchSessions: vi.fn(),
+    SESSION_NOTE_MAX_LENGTH: 4096,
+    updateSessionContent: vi.fn(),
+    updateSessionMetadata: vi.fn(),
+    updateSessionLineageMetadata: vi.fn(),
+  };
+});
 
 vi.mock("../src/shared/chrome-api", () => chromeApiMocks);
 vi.mock("../src/history/page-blob-download", () => pageBlobDownloadMocks);
@@ -241,6 +251,24 @@ describe("history app", () => {
         content: "{}",
       },
     });
+    sessionStoreMocks.buildSessionLibraryBackupPartExports.mockResolvedValue({
+      groupId: "group_single",
+      totalParts: 1,
+      sessionCount: 1,
+      parts: [
+        {
+          part: 1,
+          total: 1,
+          sessionCount: 1,
+          payload: {
+            filename: "backup.json",
+            format: "json",
+            mimeType: "application/json;charset=utf-8",
+            content: "[]",
+          },
+        },
+      ],
+    });
     sessionStoreMocks.updateSessionMetadata.mockResolvedValue(session);
     sessionStoreMocks.updateSessionLineageMetadata.mockResolvedValue([session]);
     chromeApiMocks.sendRuntimeMessage.mockResolvedValue({ ok: true });
@@ -256,6 +284,79 @@ describe("history app", () => {
 
     await waitFor(() => {
       expect(screen.getByText("reopen failed")).toBeTruthy();
+    });
+  });
+
+  it("jumps from a search hit to the matching entry in its segment", async () => {
+    const segmentOne = buildSession({
+      id: "search_seg_1",
+      lineageId: "search_lineage",
+      segmentNumber: 1,
+      title: "정무위",
+      committeeName: "정무위원회",
+      entries: [
+        {
+          id: "search_plain_entry",
+          text: "평범한 발언",
+          timestamp: "2026-03-10T09:00:00.000Z",
+          startTime: "2026-03-10T09:00:00.000Z",
+          endTime: "2026-03-10T09:00:02.000Z",
+        },
+      ],
+    });
+    const segmentTwo = buildSession({
+      id: "search_seg_2",
+      lineageId: "search_lineage",
+      segmentNumber: 2,
+      title: "정무위",
+      committeeName: "정무위원회",
+      entries: [
+        {
+          id: "search_hit_entry",
+          text: "예산안 질의 발언",
+          timestamp: "2026-03-10T09:00:00.000Z",
+          startTime: "2026-03-10T09:00:00.000Z",
+          endTime: "2026-03-10T09:00:02.000Z",
+        },
+      ],
+    });
+    const summary = buildLineageSummary(segmentOne);
+    summary.segmentCount = 2;
+    summary.sessionIds = [segmentOne.id, segmentTwo.id];
+    sessionStoreMocks.searchSessionLineagesPage.mockResolvedValue({
+      lineages: [summary],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+      hits: {
+        search_lineage: {
+          sessionId: "search_seg_2",
+          entryId: "search_hit_entry",
+          field: "entry",
+          snippet: "예산안 질의 발언",
+          segmentNumber: 2,
+        },
+      },
+    });
+    sessionStoreMocks.listSessionLineageSegments.mockResolvedValue([
+      segmentOne,
+      segmentTwo,
+    ]);
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "전체 기록 검색" }),
+      { target: { value: "예산안" } },
+    );
+    await screen.findByText(/일치 자막.*분할 2/);
+
+    fireEvent.click(screen.getByRole("button", { name: /예산안 질의 발언/ }));
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-entry-id")).toBe(
+        "search_hit_entry",
+      );
     });
   });
 
@@ -467,6 +568,7 @@ describe("history app", () => {
 
   it("uses the library overview helper for delete-all confirmation", async () => {
     render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
     await screen.findByRole("button", { name: "전체 삭제" });
     fireEvent.click(screen.getByRole("button", { name: "전체 삭제" }));
 
@@ -483,7 +585,7 @@ describe("history app", () => {
 
     await waitFor(() => {
       expect(
-        sessionStoreMocks.buildSessionLibraryBackupExport,
+        sessionStoreMocks.buildSessionLibraryBackupPartExports,
       ).toHaveBeenCalled();
       expect(pageBlobDownloadMocks.downloadPageBlobExport).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -498,17 +600,151 @@ describe("history app", () => {
     });
   });
 
+  it("downloads every part of a split backup in order", async () => {
+    const partPayload = (part: number) => ({
+      filename: `backup_part0${part}of02.json`,
+      format: "json",
+      mimeType: "application/json;charset=utf-8",
+      content: `{"part":${part}}`,
+    });
+    sessionStoreMocks.buildSessionLibraryBackupPartExports.mockResolvedValue({
+      groupId: "group_split",
+      totalParts: 2,
+      sessionCount: 4,
+      parts: [
+        { part: 1, total: 2, sessionCount: 2, payload: partPayload(1) },
+        { part: 2, total: 2, sessionCount: 2, payload: partPayload(2) },
+      ],
+    });
+    pageBlobDownloadMocks.downloadPageBlobExport.mockResolvedValue(undefined);
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+
+    fireEvent.click(screen.getByRole("button", { name: "전체 JSON 백업" }));
+
+    await waitFor(() =>
+      expect(
+        pageBlobDownloadMocks.downloadPageBlobExport,
+      ).toHaveBeenCalledTimes(2),
+    );
+    expect(
+      pageBlobDownloadMocks.downloadPageBlobExport,
+    ).toHaveBeenNthCalledWith(1, partPayload(1));
+    expect(
+      pageBlobDownloadMocks.downloadPageBlobExport,
+    ).toHaveBeenNthCalledWith(2, partPayload(2));
+    await screen.findByText(
+      "저장된 기록 4건을 2개 파일로 나눠 JSON 백업을 시작했습니다.",
+    );
+  });
+
+  it("imports records from every selected JSON file at once", async () => {
+    const bundle = (ids: string[]) => ({
+      kind: "assembly-subtitle-session-backup",
+      version: "1",
+      exportedAt: "2026-03-10T09:00:00.000Z",
+      sessions: ids.map((id) => buildSession({ id })),
+    });
+    sessionStoreMocks.importSessionRecords.mockResolvedValue({
+      addedCount: 2,
+      updatedCount: 0,
+      keptCount: 0,
+      failedCount: 0,
+    });
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+
+    const fileOne = {
+      name: "backup_part01of02.json",
+      size: 128,
+      text: vi.fn(async () => JSON.stringify(bundle(["session_import_1"]))),
+    };
+    const fileTwo = {
+      name: "backup_part02of02.json",
+      size: 128,
+      text: vi.fn(async () => JSON.stringify(bundle(["session_import_2"]))),
+    };
+    const importInput = document.querySelector(
+      ".hidden-file-input",
+    ) as HTMLInputElement | null;
+    expect(importInput).not.toBeNull();
+    fireEvent.change(importInput!, {
+      target: { files: [fileOne, fileTwo] },
+    });
+
+    await waitFor(() =>
+      expect(sessionStoreMocks.importSessionRecords).toHaveBeenCalledTimes(1),
+    );
+    const imported = sessionStoreMocks.importSessionRecords.mock.calls[0]?.[0];
+    expect(imported.map((record: { id: string }) => record.id).sort()).toEqual([
+      "session_import_1",
+      "session_import_2",
+    ]);
+    await screen.findByText(/JSON 가져오기를 완료했습니다. 추가 2건/);
+  });
+
+  it("imports the readable parts and names the broken file", async () => {
+    sessionStoreMocks.importSessionRecords.mockResolvedValue({
+      addedCount: 1,
+      updatedCount: 0,
+      keptCount: 0,
+      failedCount: 0,
+    });
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+
+    const brokenFile = {
+      name: "broken.json",
+      size: 16,
+      text: vi.fn(async () => "{ not json"),
+    };
+    const goodFile = {
+      name: "good.json",
+      size: 128,
+      text: vi.fn(async () =>
+        JSON.stringify({
+          kind: "assembly-subtitle-session-backup",
+          version: "1",
+          exportedAt: "2026-03-10T09:00:00.000Z",
+          sessions: [buildSession({ id: "session_import_good" })],
+        }),
+      ),
+    };
+    const importInput = document.querySelector(
+      ".hidden-file-input",
+    ) as HTMLInputElement | null;
+    expect(importInput).not.toBeNull();
+    fireEvent.change(importInput!, {
+      target: { files: [brokenFile, goodFile] },
+    });
+
+    await waitFor(() =>
+      expect(sessionStoreMocks.importSessionRecords).toHaveBeenCalledTimes(1),
+    );
+    await screen.findByText(/읽지 못한 파일: broken\.json/);
+  });
+
   it("shows backup progress, locks only JSON tasks, and supports cancellation", async () => {
     const deferred = createDeferred<{
+      groupId: string;
+      totalParts: number;
       sessionCount: number;
-      payload: {
-        filename: string;
-        format: "json";
-        mimeType: string;
-        content: string;
-      };
+      parts: Array<{
+        part: number;
+        total: number;
+        sessionCount: number;
+        payload: {
+          filename: string;
+          format: "json";
+          mimeType: string;
+          content: string;
+        };
+      }>;
     }>();
-    sessionStoreMocks.buildSessionLibraryBackupExport.mockImplementationOnce(
+    sessionStoreMocks.buildSessionLibraryBackupPartExports.mockImplementationOnce(
       async (options) => {
         options?.onProgress?.({
           kind: "backup",
@@ -542,7 +778,7 @@ describe("history app", () => {
 
     await waitFor(() => {
       expect(
-        sessionStoreMocks.buildSessionLibraryBackupExport,
+        sessionStoreMocks.buildSessionLibraryBackupPartExports,
       ).toHaveBeenCalledWith(
         expect.objectContaining({
           signal: expect.objectContaining({ aborted: true }),
@@ -565,6 +801,7 @@ describe("history app", () => {
     );
 
     render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
     fireEvent.click(await screen.findByRole("button", { name: "전체 삭제" }));
 
     await waitFor(() => {
@@ -853,6 +1090,7 @@ describe("history app", () => {
 
   it("discards a dirty note draft after confirmed refresh", async () => {
     render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
     await screen.findByRole("button", { name: "목록 새로고침" });
 
     const noteInput = document.querySelector(
@@ -892,6 +1130,7 @@ describe("history app", () => {
     );
 
     render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
     await screen.findByRole("button", { name: "즐겨찾기만 보기" });
 
     const noteInput = document.querySelector(
@@ -1215,5 +1454,176 @@ describe("history app", () => {
         }),
       );
     });
+  });
+
+  it("opens the stopped meeting segment from a history deep link", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/history.html?lineageId=deeplink_lineage&sessionId=deeplink_seg_2",
+    );
+    try {
+      const segmentOne = buildSession({
+        id: "deeplink_seg_1",
+        lineageId: "deeplink_lineage",
+        segmentNumber: 1,
+        entries: [
+          {
+            id: "deeplink_entry_1",
+            text: "종료 전 발언",
+            timestamp: "2026-03-10T09:00:00.000Z",
+            startTime: "2026-03-10T09:00:00.000Z",
+            endTime: "2026-03-10T09:00:02.000Z",
+          },
+        ],
+      });
+      const segmentTwo = buildSession({
+        id: "deeplink_seg_2",
+        lineageId: "deeplink_lineage",
+        segmentNumber: 2,
+        entries: [
+          {
+            id: "deeplink_entry_2",
+            text: "종료 후 발언",
+            timestamp: "2026-03-10T09:00:00.000Z",
+            startTime: "2026-03-10T09:00:00.000Z",
+            endTime: "2026-03-10T09:00:02.000Z",
+          },
+        ],
+      });
+      sessionStoreMocks.listSessionLineagesPage.mockResolvedValue({
+        lineages: [buildLineageSummary(segmentOne)],
+        totalCount: 1,
+        page: 1,
+        pageSize: 200,
+      });
+      sessionStoreMocks.listSessionLineageSegments.mockResolvedValue([
+        segmentOne,
+        segmentTwo,
+      ]);
+
+      render(<App />);
+      await screen.findByText("종료한 회의 기록을 열었습니다.");
+      await screen.findByText("종료 후 발언");
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("keeps the list when a history deep link target is gone", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/history.html?lineageId=missing_lineage&sessionId=missing_seg",
+    );
+    try {
+      sessionStoreMocks.listSessionLineageSegments.mockResolvedValue([]);
+
+      render(<App />);
+      await screen.findByText("요청한 기록을 찾지 못해 목록을 보여줍니다.");
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("does not query the search path for a single-character filter", async () => {
+    const session = buildSession();
+    sessionStoreMocks.listSessionsPage.mockResolvedValue({
+      sessions: [session],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+    });
+    sessionStoreMocks.listSessionLineagesPage.mockResolvedValue({
+      lineages: [buildLineageSummary(session)],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+    });
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "전체 기록 검색" }),
+      { target: { value: "민" } },
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+
+    expect(sessionStoreMocks.searchSessionLineagesPage).not.toHaveBeenCalled();
+    expect(sessionStoreMocks.listSessionLineagesPage).toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "원본 페이지 열기" }),
+    ).toBeTruthy();
+  });
+
+  it("keeps the list and stays silent when a search is aborted", async () => {
+    const session = buildSession();
+    sessionStoreMocks.listSessionsPage.mockResolvedValue({
+      sessions: [session],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+    });
+    sessionStoreMocks.listSessionLineagesPage.mockResolvedValue({
+      lineages: [buildLineageSummary(session)],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+    });
+    sessionStoreMocks.searchSessionLineagesPage.mockRejectedValueOnce(
+      new DOMException("중단됨", "AbortError"),
+    );
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "전체 기록 검색" }),
+      { target: { value: "민생" } },
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(sessionStoreMocks.searchSessionLineagesPage).toHaveBeenCalled();
+    expect(screen.queryByText(/검색에 실패했습니다/)).toBeNull();
+    expect(screen.queryByText(/기록 목록을 읽지 못했습니다/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "원본 페이지 열기" }),
+    ).toBeTruthy();
+  });
+
+  it("keeps the list and stays silent when a search is superseded", async () => {
+    const session = buildSession();
+    sessionStoreMocks.listSessionsPage.mockResolvedValue({
+      sessions: [session],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+    });
+    sessionStoreMocks.listSessionLineagesPage.mockResolvedValue({
+      lineages: [buildLineageSummary(session)],
+      totalCount: 1,
+      page: 1,
+      pageSize: 200,
+    });
+    sessionStoreMocks.searchSessionLineagesPage.mockRejectedValueOnce(
+      new sessionStoreMocks.SearchSupersededError(),
+    );
+
+    render(<App />);
+    await screen.findByRole("button", { name: "원본 페이지 열기" });
+    fireEvent.change(
+      screen.getByRole("searchbox", { name: "전체 기록 검색" }),
+      { target: { value: "민생" } },
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(sessionStoreMocks.searchSessionLineagesPage).toHaveBeenCalled();
+    expect(screen.queryByText(/검색에 실패했습니다/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "원본 페이지 열기" }),
+    ).toBeTruthy();
   });
 });

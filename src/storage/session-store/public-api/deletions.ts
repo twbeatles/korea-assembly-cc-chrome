@@ -15,6 +15,7 @@ import {
   normalizeSearchToken,
   sessionMatchesSearchFilters,
 } from "../search-helpers";
+import { bumpSearchEpoch } from "../search-epoch";
 
 import {
   resolveSessionLineageId,
@@ -207,6 +208,7 @@ async function deleteSessionUnlocked(id: string): Promise<void> {
   await clearQueuedExitPersistRecord(id);
   await markSessionDeleted(id);
   await bumpSessionLibraryRevision();
+  bumpSearchEpoch();
 }
 
 export const LIVE_CAPTURE_LINEAGE_DELETE_ERROR =
@@ -264,6 +266,7 @@ async function deleteSessionLineageUnlocked(lineageId: string): Promise<void> {
   if (leftover.length) {
     throw new Error(LINEAGE_DELETE_PARTIAL_ERROR);
   }
+  bumpSearchEpoch();
 }
 
 export async function deleteSessionLineage(lineageId: string): Promise<void> {
@@ -427,6 +430,7 @@ export async function deleteAllSessions(): Promise<void> {
 
   if (clearedAnyStore) {
     await bumpSessionLibraryRevision();
+    bumpSearchEpoch();
   }
 
   // 사후 검증: 범위 내 잔여와 삭제 중 시작된 수집을 보고한다.

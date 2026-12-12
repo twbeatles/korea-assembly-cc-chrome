@@ -95,6 +95,14 @@ export function sessionMatchesMetadataFilters(
   return true;
 }
 
+/**
+ * 전체·상세 검색의 공통 최소 길이. 영어·한글 모두 정규화 후 2자 이상이다.
+ * 한 글자 스캔은 결과만 시끄럽고 큰 기록에서 스캔 비용이 크다.
+ */
+export function matchesMinimumSearchLength(query: string | undefined): boolean {
+  return normalizeSearchToken(query).length >= 2;
+}
+
 export function searchRequiresEntryHydration(
   options: Pick<SessionSearchOptions, "highlightedOnly">,
   token: string,

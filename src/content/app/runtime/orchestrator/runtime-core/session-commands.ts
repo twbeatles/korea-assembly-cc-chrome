@@ -281,6 +281,27 @@ export async function openHistoryPage(ctx: RuntimeCoreContext): Promise<void> {
   syncUserInterfaces(ctx);
 }
 
+export async function openLastStoppedHistoryPage(
+  ctx: RuntimeCoreContext,
+): Promise<void> {
+  const target = ctx.lastStoppedHistoryTarget;
+  if (!target) {
+    setPanelNotice(ctx, "수집 종료 후 저장된 회의가 없습니다.");
+    syncUserInterfaces(ctx);
+    return;
+  }
+  const response = await sendRuntimeMessage({
+    type: "OPEN_HISTORY_PAGE",
+    lineageId: target.lineageId,
+    sessionId: target.sessionId,
+  });
+  if (!response.ok) {
+    throw new Error(response.error);
+  }
+  setPanelNotice(ctx, "종료한 회의 기록을 열었습니다.");
+  syncUserInterfaces(ctx);
+}
+
 export async function openOptionsPage(ctx: RuntimeCoreContext): Promise<void> {
   const response = await sendRuntimeMessage({ type: "OPEN_OPTIONS_PAGE" });
   if (!response.ok) {

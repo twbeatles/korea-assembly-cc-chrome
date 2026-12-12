@@ -161,6 +161,7 @@ export function HistoryHero(props: HistoryHeroProps) {
         className="hidden-file-input"
         type="file"
         accept=".json,application/json"
+        multiple
         disabled={jsonTaskButtonsDisabled}
         onChange={onImportChange}
       />

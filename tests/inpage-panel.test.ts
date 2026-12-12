@@ -136,6 +136,7 @@ function createActions() {
     onExport: vi.fn(),
     onCopyRecent: vi.fn(),
     onOpenHistory: vi.fn(),
+    onOpenLastStoppedHistory: vi.fn(),
     onOpenOptions: vi.fn(),
     onOpenDiagnostics: vi.fn(),
     onExpand: vi.fn(),

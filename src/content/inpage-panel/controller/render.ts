@@ -69,6 +69,7 @@ export function createInPagePanel(
     clearButton,
     highlightLatestButton,
     rolloverButton,
+    openLastStoppedHistoryButton,
     exportButtons,
     speakerHighlightToggle,
     exportSpeakerToggle,
@@ -274,6 +275,8 @@ export function createInPagePanel(
       }
 
       clearButton.disabled = !nextState.canClearSession;
+      openLastStoppedHistoryButton.disabled =
+        !nextState.canOpenLastStoppedHistory;
       startCaptureButton.hidden = nextState.status === "running";
       startCaptureButton.disabled = nextState.status === "running";
       stopCaptureButton.hidden = nextState.status !== "running";
