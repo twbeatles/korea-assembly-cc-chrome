@@ -4,7 +4,7 @@
 
 ## 현재 운영 기준 (2026-11-05)
 
-- 현재 배포 준비 버전은 **1.0.18**이다. package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보는 `RELEASE_1.0.18.md`(2026-12-13 Round 5까지 반영해 재생성), 변경 이력은 `DEPLOYMENT.md` §11을 참고한다.
+- 현재 배포 준비 버전은 **1.0.19**이다(1.0.18은 스토어 제출 완료). package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보는 `RELEASE_1.0.19.md`, 변경 이력은 `DEPLOYMENT.md` §11을 참고한다.
 
 - 사용자 명시 요청 없이 Spec Kit/speckit 또는 claude-mem 스킬을 사용하지 않는다. 요청이 없으면 일반 구현·테스트를 바로 진행한다. 아래 Spec Kit 가이드는 명시적으로 요청한 경우에만 적용한다.
 - 현재 툴체인·CI·커버리지 기준은 **Node 26 / Vitest 5**다.
