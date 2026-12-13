@@ -1,4 +1,9 @@
-import { EXIT_PERSIST_INDEX_STORAGE_KEY, hasChromeStorageLocal } from "./keys";
+import {
+  EXIT_PERSIST_INDEX_STORAGE_KEY,
+  EXIT_PERSIST_RECORD_PREFIX,
+  hasChromeStorageLocal,
+  readChromeLocalEntriesByPrefix,
+} from "./keys";
 import { enqueueExitPersistIndexMutation, memoryQueuedRecords } from "./state";
 import {
   collectExitPersistSessionIdsFromSnapshot,
@@ -61,7 +66,9 @@ export async function recoverOrphanedExitPersistRecords(): Promise<string[]> {
   }
 
   return enqueueExitPersistIndexMutation(async () => {
-    const snapshot = await chrome.storage.local.get(null);
+    const snapshot = await readChromeLocalEntriesByPrefix([
+      EXIT_PERSIST_RECORD_PREFIX,
+    ]);
     const scannedIds = collectExitPersistSessionIdsFromSnapshot(snapshot);
     const current = sanitizeExitPersistIndex(
       snapshot[EXIT_PERSIST_INDEX_STORAGE_KEY],
@@ -85,7 +92,9 @@ export async function rebuildExitPersistIndexFromStorage(): Promise<string[]> {
   if (!hasChromeStorageLocal()) {
     return [];
   }
-  const snapshot = await chrome.storage.local.get(null);
+  const snapshot = await readChromeLocalEntriesByPrefix([
+    EXIT_PERSIST_RECORD_PREFIX,
+  ]);
   const uniqueIds = collectExitPersistSessionIdsFromSnapshot(snapshot);
   await writeExitPersistIndex(uniqueIds);
   return uniqueIds;

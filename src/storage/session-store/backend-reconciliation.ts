@@ -2,6 +2,7 @@ import {
   getSessionCharCount,
   type SessionRecord,
 } from "../../core/subtitle-models";
+import { compareIsoTimestamps } from "../../shared/timestamps";
 import { mergeSessionCollections } from "./lineage-helpers";
 import {
   mergeCaptureEntriesWithUserEdits,
@@ -51,7 +52,7 @@ export function selectLatestBackendRecord(
     !idb ||
     !fallback ||
     !Array.isArray(provenance?.editedMetadata) ||
-    latest.updatedAt <= idb.updatedAt
+    compareIsoTimestamps(latest.updatedAt, idb.updatedAt) <= 0
   )
     return latest;
   const reconciled = mergeCaptureSnapshotWithStoredEdits(fallback, idb);

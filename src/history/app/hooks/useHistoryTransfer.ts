@@ -8,6 +8,7 @@ import type {
   StoredSessionRecord,
 } from "../../../core/subtitle-models";
 import { sortSessionSegments } from "../../../core/session-lineage";
+import { filterEntriesByTimeRange } from "../../../core/export-entry-filter";
 import {
   mapDownloadErrorMessage,
   resolveDownloadErrorMessage,
@@ -50,6 +51,8 @@ interface HistoryTransferDeps {
   filenamePattern: string;
   txtExportTimestampsEnabled: boolean;
   txtExportSpeakerEnabled: boolean;
+  /** TXT 내보내기에 entry 메모·중요 표시를 포함할지 (Options 설정). */
+  txtExportEntryNotesEnabled: boolean;
   isBusy: () => boolean;
   setMessage: React.Dispatch<React.SetStateAction<string>>;
   requestRefresh: (
@@ -70,6 +73,7 @@ export function useHistoryTransfer({
   filenamePattern,
   txtExportTimestampsEnabled,
   txtExportSpeakerEnabled,
+  txtExportEntryNotesEnabled,
   isBusy,
   setMessage,
   requestRefresh,
@@ -86,6 +90,12 @@ export function useHistoryTransfer({
   /** 시간 범위 export (datetime-local 값, 비우면 전체) */
   const [exportTimeFrom, setExportTimeFrom] = useState("");
   const [exportTimeTo, setExportTimeTo] = useState("");
+  // 시간 범위는 절대 시각이라 다른 회의에 그대로 적용하면 엉뚱한 구간이나 빈 파일이
+  // 나온다. 회의(lineage)가 바뀌면 비운다. 같은 회의의 세그먼트 이동은 유지한다.
+  useEffect(() => {
+    setExportTimeFrom("");
+    setExportTimeTo("");
+  }, [selectedLineageId]);
 
   const updateLongTaskProgress = (progress: SessionLongTaskProgress): void => {
     applyLongTaskProgress(progress);
@@ -147,15 +157,19 @@ export function useHistoryTransfer({
       return undefined;
     }
     // datetime-local 은 로컬 시각 문자열이므로 Date 로 파싱해 ISO 로 보낸다.
-    const fromIso = fromLocal ? new Date(fromLocal).toISOString() : undefined;
-    const toIso = toLocal ? new Date(toLocal).toISOString() : undefined;
-    if (fromIso && Number.isNaN(Date.parse(fromIso))) {
+    // 잘못된 값은 toISOString() 이 RangeError 를 던지므로 먼저 검사한다.
+    const fromMs = fromLocal ? new Date(fromLocal).getTime() : null;
+    const toMs = toLocal ? new Date(toLocal).getTime() : null;
+    if (fromMs !== null && !Number.isFinite(fromMs)) {
       throw new Error("시작 시각 형식이 올바르지 않습니다.");
     }
-    if (toIso && Number.isNaN(Date.parse(toIso))) {
+    if (toMs !== null && !Number.isFinite(toMs)) {
       throw new Error("종료 시각 형식이 올바르지 않습니다.");
     }
-    return { from: fromIso, to: toIso };
+    return {
+      from: fromMs !== null ? new Date(fromMs).toISOString() : undefined,
+      to: toMs !== null ? new Date(toMs).toISOString() : undefined,
+    };
   };
 
   const handleExport = async (
@@ -179,6 +193,19 @@ export function useHistoryTransfer({
       return;
     }
 
+    if (timeRange) {
+      const sourceEntries = entries?.length
+        ? entries
+        : (displaySession.entries ?? []);
+      if (!filterEntriesByTimeRange(sourceEntries, timeRange).length) {
+        setMessage(
+          "지정한 시간 범위에 해당하는 자막이 없습니다. 시간 범위를 확인하거나 지우세요.",
+        );
+        return;
+      }
+    }
+    const rangeSuffix = timeRange ? " (시간 범위 적용)" : "";
+
     try {
       const response = showingLineageView
         ? await sendRuntimeMessage({
@@ -188,6 +215,7 @@ export function useHistoryTransfer({
             filenamePattern,
             txtExportTimestampsEnabled,
             txtExportSpeakerEnabled,
+            txtExportEntryNotesEnabled,
             entryIds: entries?.map((entry) => entry.id),
             timeRange,
           })
@@ -198,6 +226,7 @@ export function useHistoryTransfer({
             filenamePattern,
             txtExportTimestampsEnabled,
             txtExportSpeakerEnabled,
+            txtExportEntryNotesEnabled,
             entryIds: entries?.map((entry) => entry.id),
             timeRange,
           });
@@ -215,15 +244,16 @@ export function useHistoryTransfer({
         setMessage(
           `${
             showingLineageView ? "연속 캡처 전체에서 " : ""
-          }선택한 ${entries.length}줄 ${getExportFormatLabel(format)} 저장을 시작했습니다.`,
+          }선택한 ${entries.length}줄 ${getExportFormatLabel(format)} 저장을 시작했습니다.${rangeSuffix}`,
         );
         return;
       }
 
       setMessage(
-        showingLineageView
+        (showingLineageView
           ? `연속 캡처 전체 ${getExportFormatLabel(format)} 저장을 시작했습니다.`
-          : `${getExportFormatLabel(format)} 파일 저장을 시작했습니다.`,
+          : `${getExportFormatLabel(format)} 파일 저장을 시작했습니다.`) +
+          rangeSuffix,
       );
     } catch (error) {
       setMessage(
@@ -253,6 +283,7 @@ export function useHistoryTransfer({
           filenamePattern,
           txtExportTimestampsEnabled,
           txtExportSpeakerEnabled,
+          txtExportEntryNotesEnabled,
           filenameSuffix: `segment-${String(index + 1).padStart(3, "0")}`,
         });
         if (!response.ok) {

@@ -358,21 +358,24 @@ describe("session store", () => {
   });
 
   it("updates only metadata against the latest stored session snapshot", async () => {
-    await saveSession({
-      ...buildSession("session_metadata_only", "saved"),
-      updatedAt: "2026-03-10T09:00:03.000Z",
-      entries: [
-        {
-          id: "session_metadata_only_entry_1",
-          text: "기존 자막",
-          timestamp: "2026-03-10T09:00:00.000Z",
-          startTime: "2026-03-10T09:00:00.000Z",
-          endTime: "2026-03-10T09:00:02.000Z",
-        },
-      ],
-      subtitleCount: 1,
-      charCount: 4,
-    });
+    await saveSession(
+      {
+        ...buildSession("session_metadata_only", "saved"),
+        updatedAt: "2026-03-10T09:00:03.000Z",
+        entries: [
+          {
+            id: "session_metadata_only_entry_1",
+            text: "기존 자막",
+            timestamp: "2026-03-10T09:00:00.000Z",
+            startTime: "2026-03-10T09:00:00.000Z",
+            endTime: "2026-03-10T09:00:02.000Z",
+          },
+        ],
+        subtitleCount: 1,
+        charCount: 4,
+      },
+      { preserveTimestamps: true },
+    );
 
     await updateRunningSession({
       ...buildSession("session_metadata_only", "running"),

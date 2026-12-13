@@ -22,6 +22,7 @@ export {
   addReplayDeadLetterSession,
   readPersistReplayDeadLetterSessionIds,
   removeReplayDeadLetterSession,
+  retainReplayDeadLetterSessions,
   recordPageExitPersistAttempt,
   readPersistReplayDiagnostics,
   writePersistReplayDiagnostics,

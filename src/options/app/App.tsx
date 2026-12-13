@@ -83,6 +83,9 @@ export default function App() {
   const [persistReplayDiagnostics, setPersistReplayDiagnostics] =
     useState<PersistReplayDiagnostics>(createEmptyPersistReplayDiagnostics());
   const [queuedExitCount, setQueuedExitCount] = useState<number | null>(null);
+  const [queuedExitSessionIds, setQueuedExitSessionIds] = useState<
+    string[] | null
+  >(null);
   const [isRetryingReplay, setIsRetryingReplay] = useState(false);
   const [replayRetryMessage, setReplayRetryMessage] = useState<string | null>(
     null,
@@ -116,6 +119,13 @@ export default function App() {
       value: persistReplayDiagnostics.lastError || "-",
     },
   ];
+  // 진단 목록은 replay 때만 정리되므로, 이미 큐에서 사라진 항목은 표시에서 뺀다.
+  const visibleDeadLetterSessionIds =
+    queuedExitSessionIds === null
+      ? persistReplayDiagnostics.lastReplayDeadLetterSessionIds
+      : persistReplayDiagnostics.lastReplayDeadLetterSessionIds.filter((id) =>
+          queuedExitSessionIds.includes(id),
+        );
   const visibleDiagnosticsErrors = diagnosticsErrorRows.filter(
     (row) => row.value !== "-",
   );
@@ -162,12 +172,14 @@ export default function App() {
           return;
         }
         setQueuedExitCount(records.length);
+        setQueuedExitSessionIds(records.map((record) => record.sessionId));
       })
       .catch(() => {
         if (!active) {
           return;
         }
         setQueuedExitCount(null);
+        setQueuedExitSessionIds(null);
       });
 
     return () => {
@@ -944,24 +956,13 @@ export default function App() {
                   {queuedExitCount === null ? "-" : `${queuedExitCount}건`}
                 </strong>
               </div>
-              {persistReplayDiagnostics.lastReplayDeadLetterSessionIds.length >
-                0 && (
+              {visibleDeadLetterSessionIds.length > 0 && (
                 <div className="meta-row">
                   <span>재시도 중단된 복구</span>
                   <strong>
-                    {
-                      persistReplayDiagnostics.lastReplayDeadLetterSessionIds
-                        .length
-                    }
-                    건 (
-                    {persistReplayDiagnostics.lastReplayDeadLetterSessionIds
-                      .slice(0, 3)
-                      .join(", ")}
-                    {persistReplayDiagnostics.lastReplayDeadLetterSessionIds
-                      .length > 3
-                      ? " 외"
-                      : ""}
-                    )
+                    {visibleDeadLetterSessionIds.length}건 (
+                    {visibleDeadLetterSessionIds.slice(0, 3).join(", ")}
+                    {visibleDeadLetterSessionIds.length > 3 ? " 외" : ""})
                   </strong>
                 </div>
               )}

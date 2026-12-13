@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { compareIsoTimestamps } from "../../shared/timestamps";
 import {
   enqueueSessionWrite,
   resetSessionWriteQueuesForTests,
@@ -213,7 +214,8 @@ export function compareSessionFreshness(
   left: SourcedSessionRecord,
   right: SourcedSessionRecord,
 ): number {
-  const updatedCompare = left.record.updatedAt.localeCompare(
+  const updatedCompare = compareIsoTimestamps(
+    left.record.updatedAt,
     right.record.updatedAt,
   );
   if (updatedCompare !== 0) {

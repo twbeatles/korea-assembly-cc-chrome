@@ -102,6 +102,43 @@ describe("persist recovery", () => {
     });
   });
 
+  it("lists queued records via getKeys without loading every storage value", async () => {
+    const local = chrome.storage.local as unknown as Record<string, unknown> & {
+      get: ReturnType<typeof vi.fn<(keys: unknown) => Promise<unknown>>>;
+      set: (items: Record<string, unknown>) => Promise<void>;
+    };
+    await queueExitPersistRecord(
+      buildSession("session_keys_a", "2026-03-10T09:00:02.000Z"),
+    );
+    // 인덱스에 없는 고아 레코드와 큰 폴백 본문을 함께 둔다.
+    await local.set({
+      "assembly-subtitle-exit-persist:session_orphan": {
+        sessionId: "session_orphan",
+        queuedAt: "2026-03-10T09:00:05.000Z",
+        record: buildSession("session_orphan", "2026-03-10T09:00:04.000Z"),
+        failedAttempts: 0,
+      },
+      "assembly-subtitle-fallback:big": { payload: "x".repeat(1000) },
+    });
+    const allKeys = async () =>
+      Object.keys((await local.get(null)) as Record<string, unknown>);
+    const keys = await allKeys();
+    local.get.mockClear();
+    local.getKeys = vi.fn(async () => keys);
+
+    const listed = await listQueuedExitPersistRecords();
+
+    expect(listed.map((record) => record.sessionId).sort()).toEqual([
+      "session_keys_a",
+      "session_orphan",
+    ]);
+    expect(local.get).not.toHaveBeenCalledWith(null);
+    const requestedKeys = local.get.mock.calls.flatMap((call) =>
+      Array.isArray(call[0]) ? call[0] : [call[0]],
+    );
+    expect(requestedKeys).not.toContain("assembly-subtitle-fallback:big");
+  });
+
   it("keeps the memory queue when storage writes fail and clears the error after later success", async () => {
     const storageSet = chrome.storage.local.set as unknown as ReturnType<
       typeof vi.fn

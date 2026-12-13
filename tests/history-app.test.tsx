@@ -560,7 +560,50 @@ describe("history app", () => {
           format: "txt",
           filenamePattern: "{date}_{committee}_{time}",
           txtExportTimestampsEnabled: false,
+          txtExportEntryNotesEnabled: false,
           entryIds: undefined,
+        }),
+      );
+    });
+  });
+
+  it("does not download an empty file when the time range matches nothing", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: "텍스트(TXT)" });
+    fireEvent.change(screen.getByLabelText("시작 시각"), {
+      target: { value: "2099-01-01T00:00:00" },
+    });
+    chromeApiMocks.sendRuntimeMessage.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "텍스트(TXT)" }));
+
+    expect(
+      await screen.findByText(/지정한 시간 범위에 해당하는 자막이 없습니다/),
+    ).toBeTruthy();
+    expect(chromeApiMocks.sendRuntimeMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "DOWNLOAD_SESSION_EXPORT" }),
+    );
+  });
+
+  it("passes the entry note export setting through when exporting", async () => {
+    const baseSettings = await settingsStoreMocks.getSettings();
+    settingsStoreMocks.getSettings.mockResolvedValue({
+      ...baseSettings,
+      txtExportEntryNotesEnabled: true,
+    });
+    render(<App />);
+    await screen.findByRole("button", { name: "텍스트(TXT)" });
+    // 설정 로드 effect 가 반영된 뒤 내보낸다.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "텍스트(TXT)" }));
+
+    await waitFor(() => {
+      expect(chromeApiMocks.sendRuntimeMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "DOWNLOAD_SESSION_EXPORT",
+          format: "txt",
+          txtExportEntryNotesEnabled: true,
         }),
       );
     });

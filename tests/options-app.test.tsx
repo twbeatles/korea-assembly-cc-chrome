@@ -337,12 +337,36 @@ describe("options app", () => {
       lastError: null,
     });
 
+    persistRecoveryMocks.listQueuedExitPersistRecords.mockResolvedValue([
+      { sessionId: "session_dead_1" },
+      { sessionId: "session_dead_2" },
+    ]);
     render(<App />);
 
     await screen.findByText("최근 저장 복구");
     expect(screen.getByText("재시도 중단된 복구")).toBeTruthy();
     expect(screen.getByText(/2건 \(/)).toBeTruthy();
     expect(screen.getByText(/session_dead_1/)).toBeTruthy();
+  });
+
+  it("hides dead-lettered sessions that are no longer queued", async () => {
+    window.history.replaceState({}, "", "/options.html?view=diagnostics");
+    const diagnostics =
+      await persistRecoveryMocks.readPersistReplayDiagnostics();
+    persistRecoveryMocks.readPersistReplayDiagnostics.mockResolvedValue({
+      ...diagnostics,
+      lastReplayDeadLetterSessionIds: ["session_dead_1", "session_gone"],
+    });
+    persistRecoveryMocks.listQueuedExitPersistRecords.mockResolvedValue([
+      { sessionId: "session_dead_1" },
+    ]);
+    render(<App />);
+
+    await screen.findByText("최근 저장 복구");
+    await waitFor(() => {
+      expect(screen.getByText(/1건 \(session_dead_1\)/)).toBeTruthy();
+    });
+    expect(screen.queryByText(/session_gone/)).toBeNull();
   });
 
   it("renders the foreign-language noise filter guidance", async () => {

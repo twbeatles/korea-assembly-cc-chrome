@@ -285,6 +285,7 @@ export interface SessionStoreApi {
     options?: {
       clearQueuedUpToUpdatedAt?: string;
       preserveTimestamps?: boolean;
+      skipIfStoredNewer?: boolean;
     },
   ) => Promise<SessionRecord>;
   upsertSessionRecord: (session: SessionRecord) => Promise<SessionRecord>;
@@ -338,5 +339,7 @@ export interface SessionStoreApi {
     format: ExportFormat,
     options?: SessionExportOptions,
   ) => Promise<ExportPayload>;
-  closeRunningSessionsOnStartup: () => Promise<StartupCleanupSummary>;
+  closeRunningSessionsOnStartup: (options?: {
+    cutoffMs?: number;
+  }) => Promise<StartupCleanupSummary>;
 }

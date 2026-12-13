@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { compareIsoTimestamps } from "../../../shared/timestamps";
 import {
   enqueueSessionWrite,
   resetSessionWriteQueuesForTests,
@@ -196,7 +197,7 @@ export async function saveSession(
       if (
         options.skipIfStoredNewer &&
         latest &&
-        latest.updatedAt.localeCompare(session.updatedAt) > 0
+        compareIsoTimestamps(latest.updatedAt, session.updatedAt) > 0
       ) {
         return latest;
       }
@@ -243,6 +244,18 @@ export async function updateRunningSession(
     (latest) => {
       if (!latest && deletedTombstone) {
         throwSessionStoreMutationError(DELETED_SESSION_WRITE_ERROR);
+      }
+      // 수집 종료(stopped)·분할 저장(saved)이 이미 더 최신 시점으로 기록됐다면
+      // 늦게 도착한 running 스냅샷(메시지 재전송 등)으로 되돌리지 않는다.
+      // 그대로 쓰면 상태가 running 으로 돌아가고, 스냅샷 기준 병합이 종료 직전
+      // 자막을 잘라낸다. 저장본이 더 오래됐다면(예: 시작 정리가 닫은 기록에
+      // 새 commit 이 이어지는 경우) 기존처럼 running 으로 갱신한다.
+      if (
+        latest &&
+        latest.status !== "running" &&
+        compareIsoTimestamps(latest.updatedAt, session.updatedAt) > 0
+      ) {
+        return latest;
       }
       const normalized = normalizeSessionRecord(
         {

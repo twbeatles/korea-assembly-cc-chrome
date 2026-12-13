@@ -364,10 +364,12 @@ export async function handleBackgroundCommand(
         return { ok: false, error: "내보낼 기록을 찾지 못했습니다." };
       }
 
-      const selectedEntries = Array.isArray(message.entryIds)
-        ? session.entries.filter((entry) =>
-            message.entryIds?.includes(entry.id),
-          )
+      // 전체 선택처럼 선택 수가 많아도 O(n)으로 거르도록 Set 을 쓴다.
+      const selectedIds = Array.isArray(message.entryIds)
+        ? new Set(message.entryIds)
+        : null;
+      const selectedEntries = selectedIds
+        ? session.entries.filter((entry) => selectedIds.has(entry.id))
         : undefined;
       const payload = await dependencies.exportSessionRecordData(
         session,

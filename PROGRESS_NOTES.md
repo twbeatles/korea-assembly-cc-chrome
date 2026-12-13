@@ -7,6 +7,13 @@
 - 데스크톱 parity 계약: [DESKTOP_PARITY](DESKTOP_PARITY.md)
 - 감사 대응 이력: [AUDIT_REMEDIATION](AUDIT_REMEDIATION.md)
 
+## 2026-12-13 — 감사 Round 5 대응
+
+- 지적 6건(내보내기 메모 설정, 늦은 autosave, 오프셋 날짜 가져오기, 시간 범위, dead-letter 진단, 시작 정리 경합)과 개선 3건(Set 필터, `getKeys` 접두사 스캔, 시각 비교 통일)을 반영했다.
+- 결정: 시작 정리는 `writeMutatedSessionRecord`로 옮기지 않고 백엔드별로 잠금 안에서 닫는다. 폴백 전용 기록을 IDB로 옮기지 않기 위해서다. 새 수집 판별은 heartbeat 대신 정리 시작 시각(`cutoffMs`)을 쓴다.
+- 결정: 종료 큐 목록은 인덱스만 믿지 않는다. 고아 발견 보장(2026-09-09)을 유지하려고 전체 조회 대신 접두사 키 조회로 줄였다.
+- 검증: `npm run verify` 100파일 767건, KST 18건, 헤드리스 E2E 통과.
+
 ## 2026-12-12 — A6 합성 검색 기준선 (실방송 없음)
 
 - 방법: `npm run bench:history-search` (`tests/bench-history-search.test.ts`).

@@ -12,7 +12,8 @@
 - 구버전 설정은 기본값을 먼저 합치지 않고 원본을 정규화해야 alias와 custom 분할 임계값이 보존된다.
 - Offscreen 문서는 SW 중단 후에도 살아 있을 수 있다. 다운로드 Blob 매핑은 매 작업 전에 최초 복원하고 변경을 직렬화한다. 이전 SW가 만든 URL도 완료·중단 시 revoke하며, 등록보다 먼저 완료된 다운로드는 현재 상태 조회로 정리한다.
 - 설정·다운로드 및 캡처/브리지 추가 감사는 `PROJECT_AUDIT_ROUND2.md`를 참고한다.
-- 1.0.18 기준 Round 3 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고한다.
+- 1.0.18 기준 Round 3 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고한다. 최신 감사는 Round 5(`PROJECT_AUDIT.md`)이며 대응은 `AUDIT_REMEDIATION.md`의 Round 5 대응에 있다.
+- History 내보내기는 Options의 `txtExportEntryNotesEnabled`를 일반·선택·lineage·분할 경로 모두에 전달한다. 시간 범위는 다른 회의(lineage)를 열면 비우고, 범위 결과가 0건이면 다운로드 대신 안내한다.
 - 세션 쓰기는 양 백엔드의 최신 record를 비교한 뒤 mutator에 전달한다. IDB transaction 내부에서는 Chrome storage를 await하지 않는다. IDB 쓰기가 실패하면 transaction에서 읽은 원본도 폴백 병합에 사용한다.
 - IDB 원본을 읽지 못한 캡처 폴백에는 내부 `unreconciledFallback` 표식을 저장한다. 복구 후 원본 편집을 병합하되 폴백에서 명시적으로 비운 메타데이터도 존중한다. 표식은 JSON·정상 IDB 저장 정규화에서 제외한다.
 - 잠금 순서: 세션 ID Web Lock → 폴백 공용 Web Lock. 폴백 인덱스·metadata는 durable per-session 키에서 재구성하며, 인덱스·migration·삭제 모두 공용 잠금 안에서 처리한다. 최신 폴백 복사본은 조건부 정리한다.
@@ -128,7 +129,7 @@ src/
 - **content runtime**: `constants`/`types` + `orchestrator/` (helpers + runtime-core). runtime-core 는 상태 bag(`context.ts`) + 15개 도메인 모듈로 분리하고, 모든 함수가 ctx 를 첫 인자로 받는다. 공개 진입은 `createContentRuntime` 하나이며 facade 경로를 유지한다.
 - **injected-observer**: 상수·타입·DOM 접근·읽기·브리지·부트스트랩 모듈로 분리. facade import 시 bootstrap side-effect 로 page world 에 1회 설치되며 esbuild 주입 번들 진입을 유지.
 - **subtitle-pipeline**: 타입·히스토리·증분 추출·커밋·라이프사이클 모듈로 분리 (순수 함수, facade 경로 유지).
-- **persist-recovery**: 키·휘발성 상태·순수 sanitize·인덱스·tombstone·진단·큐·테스트 격리 모듈로 분리, 공개 export 15개 동일 유지. 휘발성 상태는 `state.ts` 싱글턴이 소유하고 진단은 setter 경유로만 갱신.
+- **persist-recovery**: 키·휘발성 상태·순수 sanitize·인덱스·tombstone·진단·큐·테스트 격리 모듈로 분리, 공개 export 유지(Round 5에서 `retainReplayDeadLetterSessions` 추가). 휘발성 상태는 `state.ts` 싱글턴이 소유하고 진단은 setter 경유로만 갱신.
 
 ## 4. 자막 추출 구조
 
@@ -298,7 +299,10 @@ src/
 - 캡처 소유권 스냅샷은 세션별 heartbeat 맵(`sessions`)을 유지합니다. 같은 중계 origin의 claim·heartbeat·release는 Web Lock을 공유합니다. History 회의 삭제 버튼은 선택 회의의 세그먼트 상태를 확인하며, 선택·전체 삭제는 저장소 가드에서 확인합니다.
 - `updateRunningSession`(수집 중 autosave)은 양쪽 백엔드에 기록이 없고 tombstone만 남은 세션을 거부합니다(`DELETED_SESSION_WRITE_ERROR`). 삭제된 기록의 명시적 복원(`saveSession`/import/replay)은 허용하므로 복원 후 이어지는 수집은 막지 않습니다.
 - `deleteAllSessions`는 조회로 확정한 ID를 기준으로 IndexedDB·폴백·종료 큐를 정리합니다. 목록 조회가 실패한 저장소는 오류를 보고하며, 정리 후 대상 잔여 기록과 새 `running` 기록을 확인합니다.
-- 종료 큐 replay는 연속 3회 실패한 항목을 dead-letter로 고정하고 재시도를 중단합니다(항목 보존, `lastReplayDeadLetterSessionIds` 진단 노출). 새 종료 스냅샷이 들어오면 카운터가 초기화됩니다.
+- 종료 큐 replay는 연속 3회 실패한 항목을 dead-letter로 고정하고 재시도를 중단합니다(항목 보존, `lastReplayDeadLetterSessionIds` 진단 노출). 같은 세션의 재큐는 기존 실패 카운터를 유지합니다(Round 4). dead-letter 진단 목록은 replay 저장 성공·skip 때 해제하고, replay 시작 시 현재 큐에 없는 id를 정리합니다. Options는 큐에 남은 항목만 표시합니다.
+- `updateRunningSession`은 저장본이 `running`이 아니고(stopped/saved) 스냅샷보다 최신이면 쓰지 않습니다. 늦게 재전송된 autosave가 종료 기록을 되돌리고 종료 직전 자막을 잘라내는 것을 막습니다.
+- 시작 정리(`closeRunningSessionsOnStartup`)는 세션 잠금 안에서 각 백엔드 사본을 다시 읽고, 정리 시작 시각(`cutoffMs`) 이후 갱신된 `running`(새 브라우저 세션의 수집)은 닫지 않습니다.
+- 가져오기 살균은 날짜 문자열을 `toISOString()`(UTC `Z`)으로 정규화합니다. 저장소의 신구 비교는 `src/shared/timestamps.ts`의 `compareIsoTimestamps`(실제 시각 비교)를 사용합니다.
 - Offscreen Blob 요청은 15초 타임아웃과 기존 data URL 폴백 규칙을 적용합니다. 타임아웃 이후 도착한 생성 응답의 URL은 즉시 회수합니다.
 - 파일명 sanitize(`sanitizeFilenameBasename`)는 금지 문자 외에 제어문자·末尾 마침표/공백까지 제거합니다(Windows 다운로드 거부 방지).
 
@@ -310,7 +314,8 @@ src/
 종료 큐 --startup replay--> 저장 성공 시 큐에서 제거
         \--저장 실패--> failedAttempts+1 (3회 미만: 다음 startup 재시도)
         \--3회 연속 실패--> dead-letter 고정(재시도 중단, 항목·진단 보존)
-새 종료 스냅샷 enqueue 시 failedAttempts 초기화
+같은 세션 재큐 시 failedAttempts 유지 (스냅샷 내용만 교체)
+큐에서 사라진 세션은 다음 replay 때 dead-letter 진단에서 제거
 삭제: tombstone 기록 + 양쪽 백엔드·큐 제거. updateRunningSession은
       백엔드 부재+tombstone 조건에서 거부하고, saveSession/import/replay는 허용.
 ```
@@ -599,7 +604,7 @@ When editing this repository, align with the implementation behavior below. 롤�
 
 - Capture diagnostics include `segmentRollover` (`inFlight`, `queueSize`, `queueMax`, `droppedTotal`). Options 수집 진단 UI exposes these fields.
 - Segment rollover event queue max default is **128**. Starting a rollover must **not** clear the pending queue (events flush after persist).
-- `listQueuedExitPersistRecords` uses `EXIT_PERSIST_INDEX_STORAGE_KEY` and keyed reads; full `get(null)` only for index rebuild/migration.
+- (Superseded 2026-09-09/Round 5) `listQueuedExitPersistRecords` scans durable queue/tombstone keys by prefix to find orphans and resyncs `EXIT_PERSIST_INDEX_STORAGE_KEY`. It uses `chrome.storage.local.getKeys()` when available so fallback bodies are not loaded; otherwise `get(null)` filtered by prefix.
 - Background `PERSIST_SESSION_RECORD` / `QUEUE_EXIT_PERSIST_RECORD` reject invalid payloads via `isValidPersistSessionRecordPayload` (id, status, updatedAt, entries array, max entries).
 - `normalizeSessionRecord` uses `sanitizeSessionId` + `sanitizeQualityStats` (not shallow qualityStats copy).
 - Settings sanitize accepts alias `exportSpeakerEnabled` → `txtExportSpeakerEnabled` when the canonical key is absent.

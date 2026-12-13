@@ -1,3 +1,4 @@
+import { compareIsoTimestamps } from "../../shared/timestamps";
 import {
   cloneSessionRecord,
   type SessionRecord,
@@ -81,14 +82,15 @@ export function compareQueuedRecordFreshness(
   left: QueuedExitPersistRecord,
   right: QueuedExitPersistRecord,
 ): number {
-  const updatedAtCompare = left.record.updatedAt.localeCompare(
+  const updatedAtCompare = compareIsoTimestamps(
+    left.record.updatedAt,
     right.record.updatedAt,
   );
   if (updatedAtCompare !== 0) {
     return updatedAtCompare;
   }
 
-  return left.queuedAt.localeCompare(right.queuedAt);
+  return compareIsoTimestamps(left.queuedAt, right.queuedAt);
 }
 
 export function mergeQueuedRecordCollections(

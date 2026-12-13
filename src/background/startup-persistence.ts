@@ -54,8 +54,12 @@ async function runStartupPersistenceMaintenanceOnce(
     readDiagnostics?: typeof readPersistReplayDiagnostics;
     writeDiagnostics?: typeof writePersistReplayDiagnostics;
     now?: () => string;
+    /** 이 시각 이후에 갱신된 running 기록은 새 수집으로 보고 닫지 않는다. */
+    cutoffMs?: number;
   } = {},
 ): Promise<StartupPersistenceResult> {
+  // replay 가 오래 걸려도 그사이 새로 시작된 수집을 닫지 않도록 기준 시각을 먼저 잡는다.
+  const cutoffMs = dependencies.cutoffMs ?? Date.now();
   const replay = dependencies.replay ?? replayQueuedExitPersistRecords;
   const cleanup = dependencies.cleanup ?? closeRunningSessionsOnStartup;
   const readDiagnostics =
@@ -91,7 +95,7 @@ async function runStartupPersistenceMaintenanceOnce(
   }
 
   try {
-    cleanupSummary = await cleanup();
+    cleanupSummary = await cleanup({ cutoffMs });
   } catch (error) {
     lastCleanupError =
       error instanceof Error ? error.message : "startup cleanup failed";
@@ -136,6 +140,7 @@ export async function runStartupPersistenceMaintenance(
     readDiagnostics?: typeof readPersistReplayDiagnostics;
     writeDiagnostics?: typeof writePersistReplayDiagnostics;
     now?: () => string;
+    cutoffMs?: number;
     /** 테스트에서 debounce 우회 */
     bypassDebounce?: boolean;
   } = {},

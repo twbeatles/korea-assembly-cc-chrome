@@ -82,6 +82,9 @@ export function useHistoryDetail({
   const [txtExportSpeakerEnabled, setTxtExportSpeakerEnabled] = useState(
     DEFAULT_EXTENSION_SETTINGS.txtExportSpeakerEnabled,
   );
+  const [txtExportEntryNotesEnabled, setTxtExportEntryNotesEnabled] = useState(
+    DEFAULT_EXTENSION_SETTINGS.txtExportEntryNotesEnabled,
+  );
   const [panelSpeakerHighlightEnabled, setPanelSpeakerHighlightEnabled] =
     useState(DEFAULT_EXTENSION_SETTINGS.panelSpeakerHighlightEnabled);
   const [ownershipSnapshot, setOwnershipSnapshot] =
@@ -290,6 +293,7 @@ export function useHistoryDetail({
         setFilenamePattern(nextSettings.filenamePattern);
         setTxtExportTimestampsEnabled(nextSettings.txtExportTimestampsEnabled);
         setTxtExportSpeakerEnabled(nextSettings.txtExportSpeakerEnabled);
+        setTxtExportEntryNotesEnabled(nextSettings.txtExportEntryNotesEnabled);
         setPanelSpeakerHighlightEnabled(
           nextSettings.panelSpeakerHighlightEnabled,
         );
@@ -343,6 +347,7 @@ export function useHistoryDetail({
         setFilenamePattern(nextSettings.filenamePattern);
         setTxtExportTimestampsEnabled(nextSettings.txtExportTimestampsEnabled);
         setTxtExportSpeakerEnabled(nextSettings.txtExportSpeakerEnabled);
+        setTxtExportEntryNotesEnabled(nextSettings.txtExportEntryNotesEnabled);
         setPanelSpeakerHighlightEnabled(
           nextSettings.panelSpeakerHighlightEnabled,
         );
@@ -449,6 +454,7 @@ export function useHistoryDetail({
     filenamePattern,
     txtExportTimestampsEnabled,
     txtExportSpeakerEnabled,
+    txtExportEntryNotesEnabled,
     panelSpeakerHighlightEnabled,
     handleSaveNote,
     handleSaveSessionMetadata,

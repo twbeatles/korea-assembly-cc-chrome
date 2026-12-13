@@ -1,6 +1,6 @@
 # Audit Remediation
 
-2026-11-05 감사 본문은 `git show a20527a:PROJECT_AUDIT.md`로 확인할 수 있다. 아래 제안별 대응과 검증 수치는 당시 수정 기준이다. 최신 감사와 후속 수정은 [Round 3 감사](PROJECT_AUDIT.md)와 [Round 3 대응](#round-3-대응)에 있다.
+2026-11-05 감사 본문은 `git show a20527a:PROJECT_AUDIT.md`로 확인할 수 있다. 아래 제안별 대응과 검증 수치는 당시 수정 기준이다. 최신 감사는 [Round 5](PROJECT_AUDIT.md)이고 대응은 [Round 5 대응](#round-5-대응)에 있다. 이전 라운드 대응은 [Round 3](#round-3-대응)·[Round 4](#round-4-대응)를 참고한다.
 
 설정·다운로드 및 캡처/브리지 추가 감사·수정 기록은 [PROJECT_AUDIT_ROUND2.md](PROJECT_AUDIT_ROUND2.md)에 이어진다.
 
@@ -87,3 +87,26 @@
 - `npm run bench:history-search`: p50 62.85ms, p95 75.19ms, max 85.08ms, 1000ms 예산 통과율 1.0 (A7 이후와 동등).
 - `npm run build` 성공. `EXTENSION_E2E_HEADLESS=1 npm run test:e2e:extension` 통과(신규 History 시나리오 포함).
 - 실제 사용자 데이터는 사용하지 않았다. 실방송 비교(A6 후반)는 사용자 몫으로 남는다.
+
+## Round 5 대응
+
+2026-12-13 기준. [감사 Round 5](PROJECT_AUDIT.md, 기준 `a20c318`) 지적 6건과 수정 계획의 개선 3건 대응이다. 버전은 1.0.18 유지.
+
+| 감사 항목 | 적용 내용                                                                                                                                                                 | 회귀 검증                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| ISSUE-001 | History가 `txtExportEntryNotesEnabled`를 읽고 설정 변경을 실시간 반영한다. 일반·선택·lineage·분할 내보내기 요청에 모두 전달한다.                                          | `history-app.test.tsx`: 설정값 전달 단언 + 기존 요청 단언 갱신.                                                                   |
+| ISSUE-002 | `updateRunningSession` mutator가 저장본이 `running`이 아니고 스냅샷보다 최신이면 저장본을 그대로 돌려준다(쓰기 없음).                                                     | `session-store-round5-regressions.test.ts`: 늦은 autosave 뒤에도 stopped·자막 보존, 더 오래된 stopped는 새 running으로 다시 열림. |
+| ISSUE-003 | 가져오기 살균이 날짜를 `toISOString()`으로 정규화한다. 저장소 신구 비교는 `compareIsoTimestamps`(`src/shared/timestamps.ts`)로 실제 시각을 비교한다.                      | 오프셋 표기의 오래된 가져오기는 무시, 최신 가져오기는 UTC로 정규화되어 반영.                                                      |
+| ISSUE-004 | 다른 회의를 열면 시간 범위를 비운다. 범위 결과가 0건이면 다운로드하지 않고 안내한다. 성공 문구에 `(시간 범위 적용)`을 붙이고 잘못된 날짜 입력은 무시한다.                 | 0건 범위 내보내기 시 다운로드 미호출 테스트.                                                                                      |
+| ISSUE-005 | replay 시작 시 큐에 없는 dead-letter id를 정리하고 skip 경로에서도 해제한다(`retainReplayDeadLetterSessions`). Options는 큐에 남은 id만 표시한다.                         | skip·삭제 후 replay 정리 테스트 + Options 표시 필터 테스트.                                                                       |
+| ISSUE-006 | 시작 정리가 세션 잠금 안에서 각 백엔드 사본을 다시 읽고 닫는다. service worker가 정리 시작 시각(`cutoffMs`)을 replay 전에 고정하고, 그 뒤 갱신된 `running`은 닫지 않는다. | 목록 조회 직후 끼어든 autosave 보존, 미래 갱신 기록 보존(요약 0건). 기존 양 백엔드 고유 집계 테스트 유지.                         |
+| 개선 7    | 선택 항목 필터를 `Set` 조회로 바꿨다(service worker·lineage 내보내기).                                                                                                    | 기존 선택 내보내기 테스트.                                                                                                        |
+| 개선 8    | 종료 큐·고아 복구 스캔이 `chrome.storage.local.getKeys()`로 접두사 키만 읽는다. 미지원 환경은 기존 `get(null)` 후 필터로 내려간다. 고아 발견 보장은 유지한다.             | `getKeys` 경로에서 `get(null)` 미호출·폴백 본문 미조회 테스트.                                                                    |
+| 개선 9    | 저장소의 `localeCompare` 시각 비교를 `compareIsoTimestamps`로 통일했다(큐·tombstone·lineage·가져오기·백엔드 조정).                                                        | 전체 스위트 + KST 타임존 스위트.                                                                                                  |
+
+### Round 5 검증 결과
+
+- `npm run verify` 통과: depsync·version·inject·parity·format·lint·typecheck(TS7)·`test:coverage` 100파일 767건·`typecheck:ts6`·audit(취약점 0)·build.
+- `npm run test:timezone`(KST) 3파일 18건 통과.
+- `EXTENSION_E2E_HEADLESS=1 npm run test:e2e:extension` 통과.
+- 한계: 실방송 수집과 실제 브라우저 재시작 중 경합은 단위 테스트의 훅 주입으로만 재현했다. 실제 사용자 데이터는 사용하지 않았다.

@@ -1,3 +1,4 @@
+import { compareIsoTimestamps } from "../../shared/timestamps";
 import {
   getDeletedSessionStorageKey,
   getQueuedRecordStorageKey,
@@ -45,7 +46,7 @@ export async function isSessionDeleted(
   if (memoryDeletedAt) {
     if (
       !snapshotUpdatedAt ||
-      snapshotUpdatedAt.localeCompare(memoryDeletedAt) <= 0
+      compareIsoTimestamps(snapshotUpdatedAt, memoryDeletedAt) <= 0
     ) {
       return true;
     }
@@ -62,7 +63,7 @@ export async function isSessionDeleted(
     if (typeof storageDeletedAt === "string" && storageDeletedAt) {
       if (
         !snapshotUpdatedAt ||
-        snapshotUpdatedAt.localeCompare(storageDeletedAt) <= 0
+        compareIsoTimestamps(snapshotUpdatedAt, storageDeletedAt) <= 0
       ) {
         return true;
       }

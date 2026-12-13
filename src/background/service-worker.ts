@@ -501,10 +501,12 @@ async function runStartupSessionCleanup(): Promise<void> {
     return;
   }
 
+  // 정리 시작 시각. 이후에 갱신된 running 기록(복원된 탭에서 새로 시작한 수집)은 닫지 않는다.
+  const cutoffMs = Date.now();
   inFlightStartupSessionCleanup = (async () => {
     await cleanupPersistedBlobDownloadUrls();
     try {
-      const result = await runStartupPersistenceMaintenance();
+      const result = await runStartupPersistenceMaintenance({ cutoffMs });
       if (
         result.replaySummary.replayedCount > 0 ||
         result.cleanupSummary.closedCount > 0

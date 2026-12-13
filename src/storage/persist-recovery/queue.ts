@@ -1,3 +1,4 @@
+import { compareIsoTimestamps } from "../../shared/timestamps";
 import {
   cloneSessionRecord,
   type SessionRecord,
@@ -9,6 +10,7 @@ import {
   SESSION_DELETED_PREFIX,
   getQueuedRecordStorageKey,
   hasChromeStorageLocal,
+  readChromeLocalEntriesByPrefix,
 } from "./keys";
 import {
   addSessionIdToExitPersistIndex,
@@ -119,8 +121,11 @@ export async function listQueuedExitPersistRecords(): Promise<
     cloneQueuedRecord,
   );
 
-  // storage 전체에서 durable queue records와 tombstone을 스캔 (인덱스 누락 및 orphan 방지)
-  const allStorage = await chrome.storage.local.get(null);
+  // durable queue records와 tombstone을 접두사로 전부 스캔한다 (인덱스 누락 및 orphan 방지).
+  const allStorage = await readChromeLocalEntriesByPrefix([
+    EXIT_PERSIST_RECORD_PREFIX,
+    SESSION_DELETED_PREFIX,
+  ]);
   const deletedTombstones = new Map<string, string>();
   for (const [key, value] of Object.entries(allStorage)) {
     if (key.startsWith(SESSION_DELETED_PREFIX) && typeof value === "string") {
@@ -148,7 +153,7 @@ export async function listQueuedExitPersistRecords(): Promise<
       if (
         deletedAt &&
         sanitized &&
-        sanitized.record.updatedAt.localeCompare(deletedAt) <= 0
+        compareIsoTimestamps(sanitized.record.updatedAt, deletedAt) <= 0
       ) {
         orphanedKeysToRemove.push(key);
         continue;
@@ -190,7 +195,10 @@ export async function listQueuedExitPersistRecords(): Promise<
     const deletedAt =
       deletedTombstones.get(record.sessionId) ??
       memoryDeletedSessionTombstones.get(record.sessionId);
-    if (deletedAt && record.record.updatedAt.localeCompare(deletedAt) <= 0) {
+    if (
+      deletedAt &&
+      compareIsoTimestamps(record.record.updatedAt, deletedAt) <= 0
+    ) {
       memoryQueuedRecords.delete(record.sessionId);
       return false;
     }
@@ -335,7 +343,10 @@ export async function clearQueuedExitPersistRecordsUpTo(
   }
 
   const current = memoryQueuedRecords.get(sessionId);
-  if (current && current.record.updatedAt.localeCompare(updatedAt) <= 0) {
+  if (
+    current &&
+    compareIsoTimestamps(current.record.updatedAt, updatedAt) <= 0
+  ) {
     memoryQueuedRecords.delete(sessionId);
   }
 
@@ -347,7 +358,10 @@ export async function clearQueuedExitPersistRecordsUpTo(
   try {
     const snapshot = await chrome.storage.local.get(storageKey);
     const queued = sanitizeQueuedRecord(snapshot[storageKey]);
-    if (queued && queued.record.updatedAt.localeCompare(updatedAt) <= 0) {
+    if (
+      queued &&
+      compareIsoTimestamps(queued.record.updatedAt, updatedAt) <= 0
+    ) {
       await chrome.storage.local.remove(storageKey);
       await removeSessionIdFromExitPersistIndex(sessionId);
     }

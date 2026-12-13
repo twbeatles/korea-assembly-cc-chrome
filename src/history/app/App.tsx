@@ -59,6 +59,7 @@ export default function App() {
     filenamePattern: detail.filenamePattern,
     txtExportTimestampsEnabled: detail.txtExportTimestampsEnabled,
     txtExportSpeakerEnabled: detail.txtExportSpeakerEnabled,
+    txtExportEntryNotesEnabled: detail.txtExportEntryNotesEnabled,
     isBusy: () => library.busyAction !== null,
     setMessage: library.setMessage,
     requestRefresh: library.requestRefresh,

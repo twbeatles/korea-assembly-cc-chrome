@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { compareIsoTimestamps } from "../../../shared/timestamps";
 import {
   enqueueSessionWrite,
   resetSessionWriteQueuesForTests,
@@ -182,7 +183,10 @@ export async function importSessionRecords(
       forceStatus: normalizeImportedSessionStatus(session.status),
     });
     const current = importedById.get(normalized.id);
-    if (!current || normalized.updatedAt.localeCompare(current.updatedAt) > 0) {
+    if (
+      !current ||
+      compareIsoTimestamps(normalized.updatedAt, current.updatedAt) > 0
+    ) {
       importedById.set(normalized.id, normalized);
     }
     sanitizedCount += 1;
@@ -250,7 +254,7 @@ export async function importSessionRecords(
             outcomeRef.current = "added";
             return record;
           }
-          if (record.updatedAt.localeCompare(latest.updatedAt) > 0) {
+          if (compareIsoTimestamps(record.updatedAt, latest.updatedAt) > 0) {
             outcomeRef.current = "updated";
             return record;
           }
@@ -320,10 +324,11 @@ export async function exportSessionLineageData(
   }
 
   const mergedSession = mergeSessionSegments(segments);
-  const entries = Array.isArray(options.entryIds)
-    ? mergedSession.entries.filter((entry) =>
-        options.entryIds?.includes(entry.id),
-      )
+  const selectedIds = Array.isArray(options.entryIds)
+    ? new Set(options.entryIds)
+    : null;
+  const entries = selectedIds
+    ? mergedSession.entries.filter((entry) => selectedIds.has(entry.id))
     : options.entries;
 
   return createSessionExportPayload({

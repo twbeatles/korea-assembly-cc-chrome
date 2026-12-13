@@ -14,6 +14,7 @@ import {
   SESSION_RECORD_VERSION,
   isSupportedAssemblyUrl,
 } from "../shared/constants";
+import { normalizeIsoTimestamp } from "../shared/timestamps";
 
 export const SESSION_BACKUP_KIND = "assembly-subtitle-session-backup";
 export const SESSION_BACKUP_VERSION = "1";
@@ -99,7 +100,8 @@ function sanitizeQualityStats(value: unknown): SessionQualityStats | undefined {
   if (health !== "good" && health !== "warning" && health !== "unstable") {
     return undefined;
   }
-  if (!isValidDateString(lastComputedAt)) {
+  const normalizedComputedAt = normalizeIsoTimestamp(lastComputedAt);
+  if (!normalizedComputedAt) {
     return undefined;
   }
 
@@ -121,7 +123,7 @@ function sanitizeQualityStats(value: unknown): SessionQualityStats | undefined {
     estimatedBytes: Math.max(0, Math.floor(estimatedBytes)),
     fallbackOnly:
       typeof stats.fallbackOnly === "boolean" ? stats.fallbackOnly : undefined,
-    lastComputedAt,
+    lastComputedAt: normalizedComputedAt,
   };
 }
 
@@ -134,7 +136,7 @@ function sanitizeOptionalNullableDateString(
   if (value === null) {
     return null;
   }
-  return isValidDateString(value) ? value : undefined;
+  return normalizeIsoTimestamp(value);
 }
 
 function sanitizePersistedStatus(
@@ -164,13 +166,9 @@ function sanitizeSubtitleEntry(value: unknown): SubtitleEntry | undefined {
 
   const id = sanitizeOptionalString(value.id);
   const text = sanitizeOptionalString(value.text);
-  const timestamp = isValidDateString(value.timestamp)
-    ? value.timestamp
-    : undefined;
-  const startTime = isValidDateString(value.startTime)
-    ? value.startTime
-    : undefined;
-  const endTime = isValidDateString(value.endTime) ? value.endTime : undefined;
+  const timestamp = normalizeIsoTimestamp(value.timestamp);
+  const startTime = normalizeIsoTimestamp(value.startTime);
+  const endTime = normalizeIsoTimestamp(value.endTime);
   if (
     !id ||
     timestamp === undefined ||
@@ -259,15 +257,9 @@ function sanitizeStoredSessionRecord(
     return undefined;
   }
 
-  const startedAt = isValidDateString(value.startedAt)
-    ? value.startedAt
-    : undefined;
-  const createdAt = isValidDateString(value.createdAt)
-    ? value.createdAt
-    : undefined;
-  const updatedAt = isValidDateString(value.updatedAt)
-    ? value.updatedAt
-    : undefined;
+  const startedAt = normalizeIsoTimestamp(value.startedAt);
+  const createdAt = normalizeIsoTimestamp(value.createdAt);
+  const updatedAt = normalizeIsoTimestamp(value.updatedAt);
   const endedAt = sanitizeOptionalNullableDateString(value.endedAt);
   if (
     startedAt === undefined ||

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { compareIsoTimestamps } from "../../../shared/timestamps";
 import {
   enqueueSessionWrite,
   resetSessionWriteQueuesForTests,
@@ -41,6 +42,7 @@ import {
   recoverOrphanedExitPersistRecords,
   recordQueuedReplayFailureForRecord,
   removeReplayDeadLetterSession,
+  retainReplayDeadLetterSessions,
   resetPersistRecoveryStateForTests,
 } from "../../persist-recovery";
 import { resetSearchEpochForTests } from "../search-epoch";
@@ -178,12 +180,18 @@ export async function replayQueuedExitPersistRecords(
   await recoverOrphanedExitPersistRecords().catch(() => {
     // 고아 복구 실패해도 기존 인덱스 기준으로 replay 를 시도한다.
   });
-  const deadLetterSessionIds = new Set(
-    await readPersistReplayDeadLetterSessionIds().catch(() => [] as string[]),
-  );
   const sortedRecords = (await listQueuedExitPersistRecords()).sort(
     (left, right) =>
-      left.record.updatedAt.localeCompare(right.record.updatedAt),
+      compareIsoTimestamps(left.record.updatedAt, right.record.updatedAt),
+  );
+  // 큐에서 이미 사라진 세션(정상 저장·삭제 등)은 dead-letter 진단에서도 뺀다.
+  await retainReplayDeadLetterSessions(
+    sortedRecords.map((record) => record.sessionId),
+  ).catch(() => {
+    // best-effort: 다음 replay 에서 다시 정리한다.
+  });
+  const deadLetterSessionIds = new Set(
+    await readPersistReplayDeadLetterSessionIds().catch(() => [] as string[]),
   );
   const limit =
     typeof options.limit === "number" &&
@@ -210,8 +218,10 @@ export async function replayQueuedExitPersistRecords(
       const existingRecord = await loadSession(queuedRecord.sessionId);
       if (
         existingRecord &&
-        existingRecord.updatedAt.localeCompare(queuedRecord.record.updatedAt) >=
-          0
+        compareIsoTimestamps(
+          existingRecord.updatedAt,
+          queuedRecord.record.updatedAt,
+        ) >= 0
       ) {
         skippedCount += 1;
         // 읽은 리비전까지만 정리해 도중 적재된 최신 스냅샷을 보존한다.
@@ -219,6 +229,15 @@ export async function replayQueuedExitPersistRecords(
           queuedRecord.sessionId,
           queuedRecord.record.updatedAt,
         );
+        // 저장본이 이미 최신이라 복구할 것이 없으므로 재시도 중단 표시도 해제한다.
+        if (deadLetterSessionIds.has(queuedRecord.sessionId)) {
+          deadLetterSessionIds.delete(queuedRecord.sessionId);
+          await removeReplayDeadLetterSession(queuedRecord.sessionId).catch(
+            () => {
+              // best-effort: 다음 replay 에서 다시 정리한다.
+            },
+          );
+        }
         continue;
       }
 
@@ -273,114 +292,145 @@ export async function replayQueuedExitPersistRecords(
   };
 }
 
-export async function closeRunningSessionsOnStartup(): Promise<StartupCleanupSummary> {
+/**
+ * 시작 정리가 닫을 수 있는 `running` 기록인지 판정한다. 정리 시작 시각(cutoff)
+ * 이후에 갱신된 기록은 이번 브라우저 세션에서 새로 시작한 수집(복원된 탭의 자동
+ * 시작 등)이므로 닫지 않는다. 시각을 해석할 수 없으면 기존처럼 닫는다.
+ */
+function isStaleRunningRecordForStartup(
+  record: { status?: string; updatedAt?: string } | undefined,
+  cutoffMs: number,
+): boolean {
+  if (!record || record.status !== "running") {
+    return false;
+  }
+  const updatedAtMs = Date.parse(record.updatedAt ?? "");
+  return !(Number.isFinite(updatedAtMs) && updatedAtMs > cutoffMs);
+}
+
+interface StartupCloseOutcome {
+  required: boolean;
+  closed: boolean;
+}
+
+/**
+ * 한 세션의 IndexedDB·폴백 사본을 세션 쓰기 잠금 안에서 다시 읽고, 여전히
+ * 오래된 `running` 일 때만 그 최신 내용으로 `stopped` 를 쓴다. 목록 조회 이후에
+ * 끼어든 자동 저장을 낡은 내용으로 덮지 않기 위해서다.
+ */
+async function closeStaleRunningSessionLocked(
+  sessionId: string,
+  cutoffMs: number,
+): Promise<{ indexedDb: StartupCloseOutcome; fallback: StartupCloseOutcome }> {
+  return enqueueSessionWrite(sessionId, async () => {
+    const indexedDb: StartupCloseOutcome = { required: false, closed: false };
+    const fallback: StartupCloseOutcome = { required: false, closed: false };
+
+    const indexedDbResult = await tryIndexedDb(async () =>
+      withSessionStoresTransaction(
+        "readwrite",
+        async ({ sessionStore, chunkStore }) => {
+          const previousRecord = (await withRequest(
+            sessionStore.get(sessionId),
+          )) as IndexedDbSessionRecord | undefined;
+          if (!previousRecord || previousRecord.status !== "running") {
+            return false;
+          }
+          const hydrated = await hydrateIndexedDbSessionRecord(
+            previousRecord,
+            chunkStore,
+          );
+          if (!isStaleRunningRecordForStartup(hydrated, cutoffMs)) {
+            return false;
+          }
+          indexedDb.required = true;
+          const stoppedRecord = stopRunningRecord(hydrated);
+          const chunks = buildSessionEntryChunks(
+            stoppedRecord.id,
+            stoppedRecord.entries,
+            SESSION_ENTRY_CHUNK_SIZE,
+          );
+          const metadataRecord = toIndexedDbRecord(stoppedRecord);
+          await writeChunkedSessionRecord(
+            chunkStore,
+            metadataRecord,
+            chunks,
+            previousRecord,
+          );
+          await withRequest(sessionStore.put(metadataRecord));
+          return true;
+        },
+      ),
+    );
+    // 쓰기 도중 실패하면 트랜잭션 콜백에서 세운 required=true 가 남아 실패로 집계된다.
+    indexedDb.closed = indexedDbResult.ok && indexedDbResult.value === true;
+
+    try {
+      const fallbackRecord = await loadFallbackRecord(sessionId);
+      if (isStaleRunningRecordForStartup(fallbackRecord, cutoffMs)) {
+        fallback.required = true;
+        await saveFallbackRecord(stopRunningRecord(fallbackRecord!));
+        fallback.closed = true;
+      }
+    } catch (error) {
+      fallback.required = true;
+      logStoreError(
+        `Failed to close fallback running session ${sessionId}`,
+        error,
+      );
+    }
+
+    return { indexedDb, fallback };
+  });
+}
+
+export async function closeRunningSessionsOnStartup(
+  options: { cutoffMs?: number } = {},
+): Promise<StartupCleanupSummary> {
+  const cutoffMs =
+    typeof options.cutoffMs === "number" && Number.isFinite(options.cutoffMs)
+      ? options.cutoffMs
+      : Date.now();
   const [indexedDbRecords, fallbackRecords] = await Promise.all([
     tryIndexedDb(async () => listIndexedDbSessionsByStatus("running")),
     listFallbackRecords({ limit: Number.MAX_SAFE_INTEGER }),
   ]);
 
-  const indexedDbRunning =
+  const candidateIds = new Set<string>(
     indexedDbRecords.ok && indexedDbRecords.value
-      ? indexedDbRecords.value.filter((record) => record.status === "running")
-      : [];
-  const fallbackRunning = fallbackRecords.filter(
-    (record) => record.status === "running",
+      ? indexedDbRecords.value
+          .filter((record) => record.status === "running")
+          .map((record) => record.id)
+      : [],
   );
-  const statusById = new Map<
-    string,
-    {
-      indexedDbRequired: boolean;
-      fallbackRequired: boolean;
-      indexedDbClosed: boolean;
-      fallbackClosed: boolean;
-    }
-  >();
+  fallbackRecords
+    .filter((record) => record.status === "running")
+    .forEach((record) => candidateIds.add(record.id));
 
-  indexedDbRunning.forEach((record) => {
-    statusById.set(record.id, {
-      indexedDbRequired: true,
-      fallbackRequired: statusById.get(record.id)?.fallbackRequired ?? false,
-      indexedDbClosed: false,
-      fallbackClosed: statusById.get(record.id)?.fallbackClosed ?? false,
-    });
-  });
-  fallbackRunning.forEach((record) => {
-    const current = statusById.get(record.id);
-    statusById.set(record.id, {
-      indexedDbRequired: current?.indexedDbRequired ?? false,
-      fallbackRequired: true,
-      indexedDbClosed: current?.indexedDbClosed ?? false,
-      fallbackClosed: false,
-    });
-  });
-
-  if (indexedDbRunning.length) {
-    const indexedDbWriteResult = await tryIndexedDb(async () =>
-      withSessionStoresTransaction(
-        "readwrite",
-        async ({ sessionStore, chunkStore }) => {
-          await Promise.all(
-            indexedDbRunning.map(async (record) => {
-              const stoppedRecord = stopRunningRecord(record);
-              const chunks = buildSessionEntryChunks(
-                stoppedRecord.id,
-                stoppedRecord.entries,
-                SESSION_ENTRY_CHUNK_SIZE,
-              );
-              const previousRecord = (await withRequest(
-                sessionStore.get(stoppedRecord.id),
-              )) as IndexedDbSessionRecord | undefined;
-              const metadataRecord = toIndexedDbRecord(stoppedRecord);
-              await writeChunkedSessionRecord(
-                chunkStore,
-                metadataRecord,
-                chunks,
-                previousRecord,
-              );
-              await withRequest(sessionStore.put(metadataRecord));
-            }),
-          );
-        },
-      ),
-    );
-    if (indexedDbWriteResult.ok) {
-      indexedDbRunning.forEach((record) => {
-        const current = statusById.get(record.id);
-        if (current) {
-          current.indexedDbClosed = true;
-        }
-      });
+  let detectedCount = 0;
+  let closedCount = 0;
+  for (const sessionId of candidateIds) {
+    try {
+      const outcome = await closeStaleRunningSessionLocked(sessionId, cutoffMs);
+      // 잠금 안 재확인에서 이미 닫혔거나 이번 브라우저 세션의 새 수집이면 건너뛴다.
+      const indexedDbRequired = outcome.indexedDb.required;
+      if (!indexedDbRequired && !outcome.fallback.required) {
+        continue;
+      }
+      detectedCount += 1;
+      const indexedDbDone = indexedDbRequired ? outcome.indexedDb.closed : true;
+      const fallbackDone = outcome.fallback.required
+        ? outcome.fallback.closed
+        : true;
+      if (indexedDbDone && fallbackDone) {
+        closedCount += 1;
+      }
+    } catch (error) {
+      detectedCount += 1;
+      logStoreError(`Failed to close running session ${sessionId}`, error);
     }
   }
 
-  const fallbackResults = await Promise.allSettled(
-    fallbackRunning.map(async (record) => {
-      await saveFallbackRecord(stopRunningRecord(record));
-      return record.id;
-    }),
-  );
-  fallbackResults.forEach((result, index) => {
-    if (result.status !== "fulfilled") {
-      logStoreError(
-        `Failed to close fallback running session ${fallbackRunning[index]?.id}`,
-        result.reason,
-      );
-      return;
-    }
-    const current = statusById.get(result.value);
-    if (current) {
-      current.fallbackClosed = true;
-    }
-  });
-
-  const detectedCount = statusById.size;
-  const closedCount = [...statusById.values()].filter((status) => {
-    const indexedDbDone = status.indexedDbRequired
-      ? status.indexedDbClosed
-      : true;
-    const fallbackDone = status.fallbackRequired ? status.fallbackClosed : true;
-    return indexedDbDone && fallbackDone;
-  }).length;
   if (closedCount > 0) {
     await bumpSessionLibraryRevision();
   }

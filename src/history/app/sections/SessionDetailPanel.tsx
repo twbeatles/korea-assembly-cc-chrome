@@ -627,8 +627,9 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                 </button>
               </div>
               <p className="settings-section-note">
-                비워 두면 전체 구간을 내보냅니다. 선택 항목 내보내기에도 같은
-                시간 필터가 적용됩니다.
+                비워 두면 전체 구간을 내보냅니다. 위 내보내기 버튼과 선택 항목
+                내보내기에 같은 시간 필터가 적용되며, 분할 저장에는 적용되지
+                않습니다. 다른 회의를 열면 시간 범위가 비워집니다.
               </p>
               <div className="export-row partial-export-row">
                 {EXPORT_FORMATS.map((format) => (

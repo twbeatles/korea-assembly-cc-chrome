@@ -80,6 +80,27 @@ export async function addReplayDeadLetterSession(
   }));
 }
 
+/**
+ * 종료 큐에 더 이상 없는 세션을 dead-letter 목록에서 뺀다. 큐 항목은 정상 저장·
+ * 삭제·skip 으로도 사라지므로, replay 때 현재 큐 기준으로 목록을 맞춘다.
+ */
+export async function retainReplayDeadLetterSessions(
+  queuedSessionIds: Iterable<string>,
+): Promise<void> {
+  const active = new Set(queuedSessionIds);
+  await updatePersistReplayDiagnostics((current) => {
+    const retained = current.lastReplayDeadLetterSessionIds.filter((id) =>
+      active.has(id),
+    );
+    return retained.length === current.lastReplayDeadLetterSessionIds.length
+      ? current
+      : {
+          ...current,
+          lastReplayDeadLetterSessionIds: sanitizeSessionIdList(retained),
+        };
+  });
+}
+
 /** 수동 재시도로 복구된 항목을 dead-letter 목록에서 해제한다. */
 export async function removeReplayDeadLetterSession(
   sessionId: string,
