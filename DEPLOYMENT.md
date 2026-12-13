@@ -323,6 +323,7 @@ node scripts/package-release.mjs --version 1.1.0 --overwrite  # 지정 버전으
 - [감사 Round 5](PROJECT_AUDIT.md) 지적 6건과 개선 3건 대응. 버전은 1.0.18 유지.
 - History 내보내기의 행 메모 설정 전달, 늦은 autosave의 종료 기록 되돌림 방지, 오프셋 날짜 가져오기 정규화와 시각 기반 비교, 시간 범위 초기화·0건 안내, 오래된 dead-letter 진단 정리, 잠금·cutoff 기반 시작 정리.
 - 검증: `npm run verify`(100파일 767건), `npm run test:timezone`, 헤드리스 E2E 통과. 세부는 [Round 5 대응](AUDIT_REMEDIATION.md#round-5-대응).
+- 1.0.18 CWS ZIP을 최신 소스로 재생성했다(215,399 bytes, SHA-256 `b127c4a0…61ea15`). 상세는 [RELEASE_1.0.18](RELEASE_1.0.18.md).
 
 ### 1.0.18 소스 후속 수정 (2026-12-12)
 

@@ -1,13 +1,14 @@
 # Release 1.0.18
 
-생성일: 2026-12-02 (Asia/Seoul). Chrome Web Store 제출용 로컬 패키지이며 스토어 업로드·심사 제출은 하지 않았다.
+생성일: 2026-12-02 (Asia/Seoul), 재생성: 2026-12-13 (감사 Round 3–5 후속 수정 반영). Chrome Web Store 제출용 로컬 패키지이며 스토어 업로드·심사 제출은 하지 않았다. 1.0.18은 아직 스토어에 올리지 않았으므로 버전을 올리지 않고 최신 소스로 다시 만들었다.
 
 ## 패키지
 
 - 파일: `korea-assembly-cc-chrome-1.0.18-cws.zip` (프로젝트 루트)
-- 크기: **209,693 bytes**
+- 크기: **215,399 bytes**
 - 내부 파일: **33개**, `manifest.json`이 ZIP 최상위에 위치
-- SHA-256: `722b08af310bc07cb11423ddd1c447e0da8c3a8cce843743370a536856c9a7ee`
+- SHA-256: `b127c4a037606cb4d8e2f78f7f3f1b7cd387880792ecaca276000acb9561ea15`
+- 소스 커밋: 이 문서를 갱신한 커밋(`fix: 감사 Round 5 …` 다음 커밋). 2026-12-02 생성물(SHA-256 `722b08af…c9a7ee`, 209,693 bytes)은 대체되었다.
 - 버전: package / manifest / lockfile 최상위·root package / dist manifest 모두 **1.0.18**
 - ZIP은 기존 `.gitignore` 정책에 따라 Git에 포함하지 않는다. 소스·문서·버전 변경은 커밋한다.
 
@@ -25,9 +26,23 @@
 - 종료 큐 replay 3회 연속 실패 시 dead-letter 고정 (항목 보존, 옵션 진단 노출).
 - 페이지 패널 알림 영역 깜빡임 완화 (폴링 수집 중 문구 고정, 한 줄 말줄임 고정 높이).
 
-당시 감사 본문은 `git show 8ea3245:PROJECT_AUDIT.md`로 확인할 수 있습니다. 1.0.18 소스의 후속 변경은 [Round 3 대응 기록](AUDIT_REMEDIATION.md#round-3-대응)에 있습니다.
+### 2026-12-13 재생성에 추가로 포함된 수정
+
+- Round 3: 수집 중 회의 삭제 보호, 비정상 종료 기록 정리, 사용자 지정 분할 상한, 전체 삭제 중 생긴 기록 보호, 타임아웃 뒤 Blob URL 회수.
+- 개선 계획 A1–A8 + Round 4: 종료 큐 리비전 계약, Options 복구 재시도, 검색 hit 이동·deep-link, 복수 JSON·분할 백업, replay 신구 재확인, 재큐 시 실패 카운터 유지, 가져오기 합계 100 MiB 상한.
+- Round 5: History 내보내기의 행 메모 설정 전달, 늦은 autosave의 종료 기록 되돌림 방지, 오프셋 날짜 가져오기 정규화·시각 기반 비교, 시간 범위 초기화·0건 안내, 오래된 dead-letter 진단 정리, 잠금·cutoff 기반 시작 정리, 종료 큐 `getKeys` 접두사 스캔.
+
+당시 감사 본문은 `git show 8ea3245:PROJECT_AUDIT.md`로 확인할 수 있습니다. 후속 변경은 [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md)의 Round 3·4·5 대응에 있습니다.
 
 ## 검증 결과
+
+### 2026-12-13 재생성
+
+- Node **26.12.1**, Windows. `npm run verify` 통과: **100 test files / 767 tests passed**, coverage statements 81.42%, branches 72.73%, functions 83.05%, lines 81.54%, TS7·TS6 typecheck, eslint, prettier, audit **0 vulnerabilities**, build.
+- `npm run test:timezone`(KST) 18건 통과. headless `test:e2e:extension` 통과(History 검색·deep-link·분할 경고, SW/History 동시 폴백, Offscreen 재시작 포함).
+- ZIP 검사: CRC 정상, 33개 파일·`manifest.json` 최상위·manifest 1.0.18, 중복·절대·상위 경로와 source map 없음, 파일 집합·바이트가 `dist/`와 일치.
+
+### 2026-12-02 최초 생성
 
 - Node **26.14.0**, Windows, 임시 Chromium 프로필·synthetic 방송 DOM fixture 사용.
 - `npx vitest run`: **97 test files / 705 tests passed**.
