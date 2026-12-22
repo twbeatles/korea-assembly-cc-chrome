@@ -24,7 +24,7 @@
 
 ## 3. 필수 명령
 
-현재 패키지 버전은 `1.0.18`이며 Node.js 26 / Vitest 5를 사용합니다. 릴리스 절차는 `DEPLOYMENT.md`, 패키지 검증 정보는 `RELEASE_1.0.18.md`, 최신 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고합니다.
+현재 패키지 버전은 `1.0.20`이며 Node.js 26 / Vitest 5를 사용합니다. 릴리스 절차는 `DEPLOYMENT.md`, 패키지 검증 정보는 `RELEASE_1.0.20.md`, 최신 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고합니다.
 
 ```bash
 npm ci
@@ -508,6 +508,23 @@ Use this delta as the current operational baseline.
 - Session-library writes now bump `SESSION_LIBRARY_REVISION_STORAGE_KEY`, and the history page must live-refresh off that signal.
 - Same-session history refreshes must not clobber a dirty note draft.
 - `CAPTURE_STATUS` is now a complete lightweight initial snapshot for popup/options hydration and must include `subtitleCount`, `charCount`, `previewText`, and `recentEntries`; export estimate calculation must remain opt-in.
+
+## Sync Delta (2026-12-22 · UI/UX 전면 점검)
+
+When editing this repository, align with the newly implemented behavior below. 근거와 항목별 내용은 `UI_UX_IMPROVEMENT_PLAN.md`를 참고한다.
+
+- 자막 목록 따라가기는 사용자의 scroll 이벤트로만 멈춘다(`followingLatest`). 목록 높이가 바뀌면 ResizeObserver가 바닥을 유지한다. 갱신 시점의 스크롤 위치로 다시 판정하지 않는다. 사이드 패널은 `useFollowLatest`로 같은 규칙을 쓴다.
+- 패널 행은 제자리에 있으면 다시 붙이지 않는다(글자 선택·`role="log"` 재낭독 방지).
+- `stopped` 라벨은 `종료됨`이다. 경과 시간은 `endedAt`에서 고정하고, 수집 중에는 패널 안 1초 타이머가 갱신한다.
+- 패널 안 키 입력은 페이지로 전파하지 않는다. 접기·펼치기는 짝이 되는 버튼으로 포커스를 옮긴다. `host.focus()`는 마지막으로 쓴 패널 버튼으로 이어진다(closed shadow에서 확인 창 닫힌 뒤 포커스 복원용).
+- 패널 안내는 두 줄까지 표시한다. `이 회의 기록 열기`는 열 수 있을 때만 보인다. 섹션 줄 수 배지는 일부 행만 보일 때만 표시한다.
+- 브라우저 사이드 패널은 높이를 창에 고정하고 목록만 스크롤하며, 수집 시작·종료와 TXT 저장을 제공한다. 탭이 바뀌면 이전 스냅샷을 비우고, 지원하지 않는 탭에서는 `국회 의사중계 열기`를 보인다.
+- 확장 페이지 CSS에서 옅은 배경 위 글자는 `--ink-strong`을 쓴다. `--navy-800/900`은 버튼 배경용이라 다크에서 글자색으로 쓰면 대비가 깨진다.
+- 공통 확인 창(`accessible-confirm.ts`)은 closed Shadow DOM 안에 그린다. 중계 페이지 CSS에 기대지 않는다.
+- Options 저장·추가 결과와 오류는 하단 저장 막대에 표시한다(`showResult`). `기본값으로 되돌리기`는 확인을 거친다. 섹션은 카드 중첩 없이 한 면과 구분선으로 구성한다.
+- `panelNarrowEnabled`(기본 `false`)를 켜면 in-page 패널이 320px 폭이 된다. 패널 `더보기`와 Options `화면 · 발언자`에서 같은 설정을 바꾼다.
+- History 자막 목록의 복사·병합·분할·삭제·전체 선택 해제 버튼은 선택한 항목이 있을 때만 렌더한다.
+- 스토어·README 이미지는 `scripts/generate-promo.mjs`로 만든다. 화면이 바뀌면 다시 생성하고, 자막은 지어낸 예시만 쓴다.
 
 <!-- SPECKIT-AGENT-GUIDE:START -->
 
