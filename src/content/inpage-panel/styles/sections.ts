@@ -58,7 +58,8 @@ export const sectionsStyle = `  .hero-card {
   .speaker-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
+    min-height: 24px;
     margin: 0;
     color: var(--ink-500);
     font-size: 12px;
@@ -68,10 +69,10 @@ export const sectionsStyle = `  .hero-card {
   }
 
   .speaker-toggle-input {
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     margin: 0;
-    accent-color: #237c93;
+    accent-color: var(--navy-800);
     cursor: pointer;
   }
 `;

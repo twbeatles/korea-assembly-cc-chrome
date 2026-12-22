@@ -7,6 +7,7 @@ import {
   createInPagePanel,
   IN_PAGE_PANEL_HOST_ID,
 } from "../src/content/inpage-panel";
+import { formatElapsedTime } from "../src/content/inpage-panel/formatters";
 import {
   applyPanelHostCommandDetail,
   applyPanelHostStateMirror,
@@ -143,6 +144,7 @@ function createActions() {
     onCollapse: vi.fn(),
     onTogglePreviewCollapsed: vi.fn(),
     onSetSpeakerHighlight: vi.fn(),
+    onSetNarrow: vi.fn(),
     onSetExportSpeaker: vi.fn(),
   };
 }
@@ -343,7 +345,7 @@ describe("in-page panel", () => {
     controller.destroy();
   });
 
-  it("keeps the notice on a single truncated line so text swaps do not shift the layout", () => {
+  it("clamps the notice to two lines so guidance stays readable", () => {
     const controller = createInPagePanel(createActions());
 
     controller.update(buildPanelState({}));
@@ -353,9 +355,8 @@ describe("in-page panel", () => {
     )?.shadowRoot;
     const styleText = shadowRoot?.querySelector("style")?.textContent ?? "";
 
-    // 문구가 바뀌어도 높이가 흔들리지 않도록 한 줄 말줄임으로 고정한다.
-    expect(styleText).toMatch(/\.notice\s*\{[^}]*?white-space:\s*nowrap;/);
-    expect(styleText).toMatch(/\.notice\s*\{[^}]*?text-overflow:\s*ellipsis;/);
+    expect(styleText).toMatch(/\.notice\s*\{[^}]*?-webkit-line-clamp:\s*2;/);
+    expect(styleText).not.toMatch(/\.notice\s*\{[^}]*?white-space:\s*nowrap;/);
     expect(styleText).toMatch(/\.notice\s*\{[^}]*?overflow:\s*hidden;/);
 
     controller.destroy();
@@ -713,6 +714,97 @@ describe("in-page panel", () => {
     controller.destroy();
   });
 
+  it("keeps following when the list shrinks without a user scroll", () => {
+    const controller = createInPagePanel(createActions());
+    controller.update(
+      buildPanelState({ options: { liveRows: createLiveRows(2) } }),
+    );
+    const list = document
+      .getElementById(IN_PAGE_PANEL_HOST_ID)
+      ?.shadowRoot?.querySelector(".live-row-list") as HTMLDivElement;
+
+    // 안내 줄이 나타나 목록이 100px 줄어든 상황. scroll 이벤트는 없다.
+    mockScrollableMetrics(list, { scrollHeight: 640, clientHeight: 220 });
+    list.scrollTop = 320;
+    controller.update(
+      buildPanelState({ options: { liveRows: createLiveRows(3) } }),
+    );
+
+    expect(list.scrollTop).toBe(640);
+    controller.destroy();
+  });
+
+  it("does not re-attach rows that are already in place", async () => {
+    const controller = createInPagePanel(createActions());
+    controller.update(
+      buildPanelState({ options: { liveRows: createLiveRows(3) } }),
+    );
+    const list = document
+      .getElementById(IN_PAGE_PANEL_HOST_ID)
+      ?.shadowRoot?.querySelector(".live-row-list") as HTMLDivElement;
+    const added: Node[] = [];
+    const observer = new MutationObserver((records) =>
+      records.forEach((record) => added.push(...record.addedNodes)),
+    );
+    observer.observe(list, { childList: true });
+
+    controller.update(
+      buildPanelState({ options: { liveRows: createLiveRows(4) } }),
+    );
+    await Promise.resolve();
+
+    expect(added).toHaveLength(1);
+    expect(
+      [...list.children].map((node) => (node as HTMLElement).dataset.rowKey),
+    ).toEqual(createLiveRows(4).map((row) => row.key));
+    observer.disconnect();
+    controller.destroy();
+  });
+
+  it("freezes the elapsed time at the end of a stopped capture", () => {
+    expect(
+      formatElapsedTime(
+        "2026-03-10T09:00:00.000Z",
+        "stopped",
+        "2026-03-10T09:01:05.000Z",
+      ),
+    ).toBe("01:05");
+  });
+
+  it("keeps key presses inside the panel away from page shortcuts", () => {
+    const controller = createInPagePanel(createActions());
+    controller.update(buildPanelState());
+    const pageShortcut = vi.fn();
+    document.addEventListener("keydown", pageShortcut);
+    const button = document
+      .getElementById(IN_PAGE_PANEL_HOST_ID)
+      ?.shadowRoot?.querySelector(".action-grid button");
+    button?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true, composed: true }),
+    );
+    expect(pageShortcut).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", pageShortcut);
+    controller.destroy();
+  });
+
+  it("moves focus to the counterpart control when collapsing and expanding", () => {
+    const controller = createInPagePanel(createActions());
+    controller.update(buildPanelState());
+    const root = document.getElementById(IN_PAGE_PANEL_HOST_ID)!.shadowRoot!;
+    const collapse = [...root.querySelectorAll("button")].find(
+      (button) => button.textContent === "접기",
+    )!;
+    collapse.focus();
+    controller.update(buildPanelState({ options: { collapsed: true } }));
+    expect(root.activeElement?.classList.contains("collapsed-tab")).toBe(true);
+    expect(root.activeElement?.getAttribute("aria-label")).toBe(
+      "자막 보기, 수집 중",
+    );
+    controller.update(buildPanelState({ options: { collapsed: false } }));
+    expect(root.activeElement).toBe(collapse);
+    controller.destroy();
+  });
+
   it("scrolls back to the bottom when the live row jump button is clicked", () => {
     const controller = createInPagePanel(createActions());
 
@@ -877,6 +969,28 @@ describe("in-page panel", () => {
     expect(highlightToggle?.checked).toBe(true);
     expect(exportToggle?.checked).toBe(true);
 
+    controller.destroy();
+  });
+
+  it("switches to the narrow width and forwards the toggle", () => {
+    const actions = createActions();
+    const controller = createInPagePanel(actions);
+    controller.update(buildPanelState());
+    const shadowRoot = document.getElementById(
+      IN_PAGE_PANEL_HOST_ID,
+    )?.shadowRoot;
+    const toggle = shadowRoot?.querySelector(
+      'input[aria-label="패널 좁게 보기"]',
+    ) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(shadowRoot?.querySelector(".narrow")).toBeNull();
+
+    toggle.click();
+    expect(actions.onSetNarrow).toHaveBeenCalledWith(true);
+
+    controller.update(buildPanelState({ options: { narrow: true } }));
+    expect(toggle.checked).toBe(true);
+    expect(shadowRoot?.querySelector(".narrow .panel")).toBeTruthy();
     controller.destroy();
   });
 

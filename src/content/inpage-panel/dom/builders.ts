@@ -13,6 +13,9 @@ import { IN_PAGE_PANEL_HOST_ID, type InPagePanelActions } from "../types";
 export interface InPagePanelElements {
   host: HTMLDivElement;
   wrapper: HTMLDivElement;
+  collapsedTab: HTMLButtonElement;
+  collapseButton: HTMLButtonElement;
+  meetingName: HTMLParagraphElement;
   statusBadge: HTMLSpanElement;
   modeBadge: HTMLSpanElement;
   liveRowCount: HTMLSpanElement;
@@ -26,6 +29,8 @@ export interface InPagePanelElements {
   statSubtitlesValue: HTMLSpanElement;
   statCharsValue: HTMLSpanElement;
   statElapsedValue: HTMLSpanElement;
+  statSaved: HTMLDivElement;
+  statSavedValue: HTMLSpanElement;
   startCaptureButton: HTMLButtonElement;
   stopCaptureButton: HTMLButtonElement;
   saveButton: HTMLButtonElement;
@@ -38,6 +43,7 @@ export interface InPagePanelElements {
   exportButtons: HTMLButtonElement[];
   speakerHighlightToggle: HTMLInputElement;
   exportSpeakerToggle: HTMLInputElement;
+  narrowToggle: HTMLInputElement;
   notice: HTMLDivElement;
 }
 
@@ -122,6 +128,25 @@ function createButton(
   return button;
 }
 
+/** 아래쪽 화살표. 글꼴에 따라 달라지지 않도록 SVG 로 그린다. */
+function createArrowDownIcon(): SVGSVGElement {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(namespace, "path");
+  path.setAttribute("d", "M8 3v10M3.5 8.5 8 13l4.5-4.5");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.75");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
 export function createInPagePanelElements(
   actions: InPagePanelActions,
   onLiveRowJump: (container: HTMLElement) => void,
@@ -156,8 +181,12 @@ export function createInPagePanelElements(
     actions.onExpand,
     "collapsed-tab",
   );
+  const collapsedTabDot = document.createElement("span");
+  collapsedTabDot.className = "collapsed-tab-dot";
+  collapsedTab.prepend(collapsedTabDot);
   const panel = document.createElement("section");
   panel.className = "panel";
+  panel.setAttribute("aria-label", UI_TEXT.appName);
 
   const header = document.createElement("div");
   header.className = "header";
@@ -165,7 +194,10 @@ export function createInPagePanelElements(
   titleGroup.className = "title-group";
   const title = document.createElement("h1");
   title.textContent = UI_TEXT.appName;
-  titleGroup.append(title);
+  const meetingName = document.createElement("p");
+  meetingName.className = "meeting-name";
+  meetingName.hidden = true;
+  titleGroup.append(title, meetingName);
 
   const statusBadge = document.createElement("span");
   statusBadge.className = "status-badge";
@@ -195,7 +227,9 @@ export function createInPagePanelElements(
   const [statSubtitles, statSubtitlesValue] = createStat("자막");
   const [statChars, statCharsValue] = createStat("글자");
   const [statElapsed, statElapsedValue] = createStat("경과");
-  statRow.append(statSubtitles, statChars, statElapsed);
+  const [statSaved, statSavedValue] = createStat("저장");
+  statSaved.hidden = true;
+  statRow.append(statSubtitles, statChars, statElapsed, statSaved);
 
   const heroCard = document.createElement("section");
   heroCard.className = "hero-card";
@@ -261,12 +295,13 @@ export function createInPagePanelElements(
   const liveRowShell = document.createElement("div");
   liveRowShell.className = "live-row-shell";
   const liveRowJumpButton = createButton(
-    "↓",
+    "",
     () => {
       onLiveRowJump(liveRowList);
     },
     "scroll-jump",
   );
+  liveRowJumpButton.append(createArrowDownIcon());
   liveRowJumpButton.setAttribute("aria-label", "수집된 자막 맨 아래로 이동");
   liveRowJumpButton.hidden = true;
   liveRowShell.append(liveRowList, liveRowJumpButton);
@@ -376,10 +411,24 @@ export function createInPagePanelElements(
     actions.onSaveAndStartNewSession ?? (() => undefined),
     "secondary",
   );
-  advancedBody.append(highlightLatestButton, clearButton, rolloverButton);
+  const [narrowLabel, narrowToggle] = createOptionToggle(
+    "패널 좁게 보기",
+    "패널 좁게 보기",
+    actions.onSetNarrow,
+  );
+  advancedBody.append(
+    highlightLatestButton,
+    clearButton,
+    rolloverButton,
+    narrowLabel,
+  );
   advancedDetails.append(advancedSummary, advancedBody);
 
-  controlsCard.append(actionGrid, exportDetails, advancedDetails);
+  const moreRow = document.createElement("div");
+  moreRow.className = "more-row";
+  moreRow.append(exportDetails, advancedDetails);
+
+  controlsCard.append(actionGrid, moreRow);
 
   const notice = document.createElement("div");
   notice.className = "notice";
@@ -425,6 +474,9 @@ export function createInPagePanelElements(
   return {
     host,
     wrapper,
+    collapsedTab,
+    collapseButton,
+    meetingName,
     statusBadge,
     modeBadge,
     liveRowCount,
@@ -438,6 +490,8 @@ export function createInPagePanelElements(
     statSubtitlesValue,
     statCharsValue,
     statElapsedValue,
+    statSaved,
+    statSavedValue,
     startCaptureButton,
     stopCaptureButton,
     saveButton,
@@ -450,6 +504,7 @@ export function createInPagePanelElements(
     exportButtons,
     speakerHighlightToggle,
     exportSpeakerToggle,
+    narrowToggle,
     notice,
   };
 }

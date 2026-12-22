@@ -195,6 +195,22 @@ export function mountInPagePanel(ctx: RuntimeCoreContext): void {
           );
         });
     },
+    onSetNarrow: (enabled) => {
+      void saveSettings({ panelNarrowEnabled: enabled })
+        .then((next) => {
+          ctx.settings = next;
+          syncUserInterfaces(ctx);
+        })
+        .catch((error: unknown) => {
+          reportRuntimeError(
+            ctx,
+            error instanceof Error
+              ? error.message
+              : "패널 폭 설정을 저장하지 못했습니다.",
+            error,
+          );
+        });
+    },
     onSetExportSpeaker: (enabled) => {
       void saveSettings({ txtExportSpeakerEnabled: enabled })
         .then((next) => {

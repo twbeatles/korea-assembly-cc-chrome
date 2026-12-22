@@ -72,6 +72,7 @@ const defaultSettings = {
   txtExportSpeakerEnabled: false,
   txtExportEntryNotesEnabled: false,
   panelSpeakerHighlightEnabled: false,
+  panelNarrowEnabled: false,
   runningAutoSaveEnabled: true,
   runningAutoSaveDebounceMs: 800,
   recentCopyLineCount: 5,
@@ -200,7 +201,19 @@ describe("options app", () => {
     ).toBe(true);
   });
 
+  it("keeps settings when the reset confirmation is declined", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "기본값으로 되돌리기" }),
+    );
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+    expect(settingsStoreMocks.resetSettings).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
   it("resets numeric drafts and clears field errors after reset", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<App />);
     await screen.findByText("바꾼 뒤 아래 저장을 누르세요.");
 
@@ -220,6 +233,7 @@ describe("options app", () => {
       expect(screen.queryByText("값을 입력하세요.")).toBeNull();
     });
     expect(debounceInput.value).toBe("800");
+    confirmSpy.mockRestore();
   });
 
   it("enforces a minimum of one line for recent-copy settings", async () => {
@@ -559,8 +573,8 @@ describe("options app", () => {
       expect(screen.getByText("4문장")).toBeTruthy();
       expect(screen.getByText("자막을 정상적으로 모으는 중")).toBeTruthy();
       expect(
-        screen.queryByText("저장 가능한 확정 자막이 누적되고 있습니다."),
-      ).toBeNull();
+        screen.getByText("저장 가능한 확정 자막이 누적되고 있습니다."),
+      ).toBeTruthy();
       expect(screen.queryByText("4문장 / 2000문장 (0.2%)")).toBeNull();
       expect(screen.queryByText("240 B")).toBeNull();
     });

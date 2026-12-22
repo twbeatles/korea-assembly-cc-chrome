@@ -91,6 +91,7 @@ export function showNativeConfirmDialog(
 
     const confirmButton = document.createElement("button");
     confirmButton.value = "confirm";
+    confirmButton.className = "danger-solid";
     confirmButton.textContent = confirmLabel;
 
     dialog.addEventListener(

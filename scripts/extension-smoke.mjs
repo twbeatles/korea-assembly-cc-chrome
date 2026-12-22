@@ -131,7 +131,7 @@ try {
   );
 
   await clickPanelButton(page, "수집 종료");
-  await waitForPanelText(page, "잠시 멈춤");
+  await waitForPanelText(page, "종료됨");
 
   const historyPage = await context.newPage();
   await historyPage.goto(
@@ -240,7 +240,7 @@ try {
     panelHostId,
   );
   await clickPanelButton(page, "수집 종료");
-  await waitForPanelText(page, "잠시 멈춤");
+  await waitForPanelText(page, "종료됨");
   await historyPage.reload();
   await historyPage.locator(".session-item").first().click();
   await historyPage

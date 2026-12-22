@@ -12,6 +12,7 @@ const chromeApiMocks = vi.hoisted(() => ({
   addTabRemovedListener: vi.fn(),
   addTabUpdatedListener: vi.fn(),
   connectToTab: vi.fn(),
+  createTab: vi.fn(),
   queryActiveTab: vi.fn(),
   removeTabActivatedListener: vi.fn(),
   removeTabRemovedListener: vi.fn(),
@@ -326,7 +327,7 @@ describe("popup app", () => {
     ).toBe(false);
   });
 
-  it("renders side panel subtitles without the manual start button", async () => {
+  it("renders side panel subtitles with capture and save controls", async () => {
     const messageListeners: Array<(message: unknown) => void> = [];
     const port = {
       onMessage: {
@@ -417,13 +418,36 @@ describe("popup app", () => {
       expect(screen.getByText("두 번째로 수집된 자막입니다.")).toBeTruthy();
     });
     expect(screen.queryByRole("button", { name: "수집 시작" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "수집 종료" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "수집 종료" }));
+    expect(port.postMessage).toHaveBeenCalledWith({ type: "STOP_CAPTURE" });
+    fireEvent.click(screen.getByRole("button", { name: "TXT 저장" }));
+    expect(port.postMessage).toHaveBeenCalledWith({
+      type: "EXPORT_REQUEST",
+      format: "txt",
+    });
     expect(screen.queryByRole("button", { name: "사이드 패널" })).toBeNull();
     expect(
       screen
         .getByRole("button", { name: "지금 저장" })
         .hasAttribute("disabled"),
     ).toBe(false);
+  });
+
+  it("offers the assembly site when the active tab is unsupported", async () => {
+    chromeApiMocks.queryActiveTab.mockResolvedValue({
+      id: 7,
+      url: "https://example.com/",
+    });
+    chromeApiMocks.createTab.mockResolvedValue({ id: 8 });
+
+    render(<App surface="sidepanel" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "국회 의사중계 열기" }),
+    );
+
+    expect(chromeApiMocks.createTab).toHaveBeenCalledWith(
+      "https://assembly.webcast.go.kr/main/",
+    );
   });
 
   it("reconnects to the current active tab when the active tab changes", async () => {

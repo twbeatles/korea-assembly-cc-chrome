@@ -8,7 +8,7 @@ export const UI_TEXT = {
   appName: "국회 자막 도우미",
   statusReady: "준비됨",
   statusRunning: "수집 중",
-  statusStopped: "잠시 멈춤",
+  statusStopped: "종료됨",
   statusError: "오류",
   statusSaved: "저장됨",
   startCapture: "수집 시작",

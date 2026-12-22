@@ -37,6 +37,7 @@ describe("settings store", () => {
       txtExportSpeakerEnabled: true,
       txtExportEntryNotesEnabled: true,
       panelSpeakerHighlightEnabled: false,
+      panelNarrowEnabled: true,
       filterUnconfirmedEnabled: false,
     });
 
@@ -51,6 +52,7 @@ describe("settings store", () => {
     expect(sanitized.txtExportSpeakerEnabled).toBe(true);
     expect(sanitized.txtExportEntryNotesEnabled).toBe(true);
     expect(sanitized.panelSpeakerHighlightEnabled).toBe(false);
+    expect(sanitized.panelNarrowEnabled).toBe(true);
     expect(sanitized.filterUnconfirmedEnabled).toBe(false);
   });
 

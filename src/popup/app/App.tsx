@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import {
+  ASSEMBLY_HOSTS,
   POPUP_PORT_NAME,
   isSupportedAssemblySiteUrl,
 } from "../../shared/constants";
@@ -25,6 +26,7 @@ import { getCaptureStatusLabel, UI_TEXT } from "../../shared/ui-labels";
 import { getSettings } from "../../storage/settings-store";
 import type { AssemblyPreset } from "../../storage/types";
 import { formatEntryTime, getCaptureModeBadge } from "./helpers";
+import { useFollowLatest } from "./useFollowLatest";
 
 type AppSurface = "popup" | "sidepanel";
 
@@ -48,6 +50,7 @@ export default function App({ surface = "popup" }: AppProps) {
   const [port, setPort] = useState<chrome.runtime.Port | null>(null);
   const [currentTabId, setCurrentTabId] = useState<number | null>(null);
   const [presets, setPresets] = useState<AssemblyPreset[]>([]);
+  const [autoScroll, setAutoScroll] = useState(true);
   const hasPersistableContent = Boolean(snapshot?.hasPersistableContent);
   const captureReady = Boolean(snapshot?.connected);
 
@@ -69,7 +72,10 @@ export default function App({ surface = "popup" }: AppProps) {
 
   useEffect(() => {
     void getSettings()
-      .then((settings) => setPresets(settings.presets ?? []))
+      .then((settings) => {
+        setPresets(settings.presets ?? []);
+        setAutoScroll(settings.autoScroll !== false);
+      })
       .catch(() => setPresets([]));
 
     let active = true;
@@ -143,6 +149,7 @@ export default function App({ surface = "popup" }: AppProps) {
         if (!tab?.id || !tab.url) {
           currentTabIdValue = null;
           setCurrentTabId(null);
+          setSnapshot(null);
           setTabReady(false);
           setUnsupported(false);
           scheduleReconnect(
@@ -151,9 +158,15 @@ export default function App({ surface = "popup" }: AppProps) {
           return;
         }
 
+        // 사이드 패널은 탭을 옮겨도 계속 떠 있다. 이전 탭의 회의 내용이
+        // 현재 탭의 것처럼 남지 않게 비운다.
+        if (tab.id !== currentTabIdValue) {
+          setSnapshot(null);
+        }
         currentTabIdValue = tab.id;
         setCurrentTabId(tab.id);
         if (!isSupportedAssemblySiteUrl(tab.url)) {
+          setSnapshot(null);
           setUnsupported(true);
           setTabReady(false);
           setRequiresReload(false);
@@ -439,6 +452,19 @@ export default function App({ surface = "popup" }: AppProps) {
     }
   };
 
+  const openAssemblySite = async (): Promise<void> => {
+    try {
+      await createTab(`${ASSEMBLY_HOSTS[0]}main/`);
+    } catch (error) {
+      showFeedback(
+        error instanceof Error
+          ? error.message
+          : "국회 의사중계 페이지를 열지 못했습니다.",
+        "error",
+      );
+    }
+  };
+
   const openPreset = async (preset: AssemblyPreset): Promise<void> => {
     try {
       await createTab(preset.url);
@@ -459,9 +485,28 @@ export default function App({ surface = "popup" }: AppProps) {
   const isSidePanel = surface === "sidepanel";
   const recentEntries = snapshot?.recentEntries ?? [];
   const sidePanelShownCount = recentEntries.length;
+  const latestEntry = recentEntries.at(-1);
+  const { listRef, showJump, onScroll, jumpToLatest } = useFollowLatest(
+    latestEntry ? `${latestEntry.id}|${latestEntry.text}` : "",
+    autoScroll,
+  );
 
   const meetingName = snapshot?.committeeName || snapshot?.title || "";
-  const saveAndPanelButtons = (
+  const openInPagePanelButton = (
+    <button
+      className={isSidePanel ? "ghost" : "secondary"}
+      onClick={() =>
+        sendCommand(
+          { type: "OPEN_INPAGE_PANEL" },
+          "페이지 패널 상태를 확인합니다.",
+        )
+      }
+      disabled={!tabReady}
+    >
+      {UI_TEXT.openPanel}
+    </button>
+  );
+  const saveButtons = (
     <div className="save-open-row">
       <button
         className="secondary"
@@ -472,18 +517,22 @@ export default function App({ surface = "popup" }: AppProps) {
       >
         {UI_TEXT.saveSession}
       </button>
-      <button
-        className="secondary"
-        onClick={() =>
-          sendCommand(
-            { type: "OPEN_INPAGE_PANEL" },
-            "페이지 패널 상태를 확인합니다.",
-          )
-        }
-        disabled={!tabReady}
-      >
-        {UI_TEXT.openPanel}
-      </button>
+      {isSidePanel ? (
+        <button
+          className="secondary"
+          onClick={() =>
+            sendCommand(
+              { type: "EXPORT_REQUEST", format: "txt" },
+              "TXT 파일 저장을 요청했습니다.",
+            )
+          }
+          disabled={!tabReady || !hasPersistableContent}
+        >
+          TXT 저장
+        </button>
+      ) : (
+        openInPagePanelButton
+      )}
     </div>
   );
 
@@ -500,21 +549,31 @@ export default function App({ surface = "popup" }: AppProps) {
         {meetingName ? (
           <strong className="meeting-name">{meetingName}</strong>
         ) : null}
-        <div className="stat-row" aria-label="현재 수집 요약">
+        <div className="stat-row" role="group" aria-label="현재 수집 요약">
           <span className="stat-value">
             {subtitleCount.toLocaleString("ko-KR")}문장
           </span>
           <span className="stat-value">
             {charCount.toLocaleString("ko-KR")}자
           </span>
+          {snapshot?.lastPersistedAt ? (
+            <span>저장 {formatEntryTime(snapshot.lastPersistedAt)}</span>
+          ) : null}
         </div>
         <div
-          className={`status-line${unsupported ? " unsupported" : ""}`}
+          className={`status-line${unsupported ? " unsupported" : ""}${
+            isSidePanel && tabReady && captureReady ? " visually-hidden" : ""
+          }`}
           role="status"
           aria-live="polite"
         >
           {statusMessage}
         </div>
+        {unsupported ? (
+          <button onClick={() => void openAssemblySite()}>
+            국회 의사중계 열기
+          </button>
+        ) : null}
         {feedback ? (
           <div
             className={`feedback-toast ${feedback.tone}`}
@@ -542,43 +601,73 @@ export default function App({ surface = "popup" }: AppProps) {
           <div className="subtitle-section-header">
             <h2>{UI_TEXT.screenSubtitles}</h2>
             <div className="subtitle-section-meta">
-              <span className="mode-badge">
-                {getCaptureModeBadge(snapshot)}
-              </span>
-              <span className="section-count">
-                {subtitleCount.toLocaleString("ko-KR")}줄
-              </span>
+              {snapshot && snapshot.diagnostics.captureMode !== "structured" ? (
+                <span className="mode-badge">
+                  {getCaptureModeBadge(snapshot)}
+                </span>
+              ) : null}
+              {subtitleCount > sidePanelShownCount ? (
+                <span className="section-count">
+                  최근 {sidePanelShownCount.toLocaleString("ko-KR")}줄 표시
+                </span>
+              ) : null}
             </div>
           </div>
 
-          <div
-            className="sidepanel-subtitle-list"
-            role="log"
-            aria-live="polite"
-            aria-relevant="additions text"
-          >
-            {recentEntries.length ? (
-              recentEntries.map((entry) => (
-                <article className="sidepanel-subtitle-row" key={entry.id}>
-                  <time dateTime={entry.timestamp}>
-                    {formatEntryTime(entry.timestamp)}
-                  </time>
-                  <p>{entry.text}</p>
-                </article>
-              ))
-            ) : (
-              <p className="empty-text">수집한 자막이 여기에 쌓입니다.</p>
-            )}
+          <div className="sidepanel-subtitle-shell">
+            <div
+              className="sidepanel-subtitle-list"
+              ref={listRef}
+              onScroll={onScroll}
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions text"
+            >
+              {recentEntries.length ? (
+                recentEntries.map((entry) => (
+                  <article className="sidepanel-subtitle-row" key={entry.id}>
+                    <time dateTime={entry.timestamp}>
+                      {formatEntryTime(entry.timestamp)}
+                    </time>
+                    <p>{entry.text}</p>
+                  </article>
+                ))
+              ) : (
+                <p className="empty-text">
+                  {isRunning
+                    ? "자막을 기다리고 있습니다. 발언이 시작되면 여기에 쌓입니다."
+                    : captureReady
+                      ? "'수집 시작'을 누르면 자막이 여기에 쌓입니다."
+                      : "중계 플레이어를 열면 자막을 모을 수 있습니다."}
+                </p>
+              )}
+            </div>
+            {showJump ? (
+              <button
+                className="scroll-jump"
+                onClick={jumpToLatest}
+                aria-label="수집된 자막 맨 아래로 이동"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8 3v10M3.5 8.5 8 13l4.5-4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            ) : null}
           </div>
 
-          {subtitleCount > sidePanelShownCount ? (
-            <p className="subtitle-list-note">
-              전체 {subtitleCount.toLocaleString("ko-KR")}줄 중 최근{" "}
-              {sidePanelShownCount.toLocaleString("ko-KR")}줄을 표시합니다.
-            </p>
-          ) : null}
-
-          {snapshot?.previewText ? (
+          {isRunning && snapshot?.previewText ? (
             <div className="preview-block">
               <span className="preview-label">{UI_TEXT.livePreview}</span>
               <p className="preview-text">{snapshot.previewText}</p>
@@ -588,33 +677,31 @@ export default function App({ surface = "popup" }: AppProps) {
       ) : null}
 
       <section className="actions">
-        {!isSidePanel ? (
-          isRunning ? (
-            <button
-              className="capture-btn stop"
-              onClick={() =>
-                sendCommand({ type: "STOP_CAPTURE" }, "현재 수집을 종료합니다.")
-              }
-              disabled={!tabReady}
-            >
-              {UI_TEXT.stopCapture}
-            </button>
-          ) : (
-            <button
-              className="capture-btn"
-              onClick={() =>
-                sendCommand(
-                  { type: "START_CAPTURE" },
-                  "현재 탭에서 수집을 시작합니다.",
-                )
-              }
-              disabled={!tabReady || !captureReady}
-            >
-              {UI_TEXT.startCapture}
-            </button>
-          )
-        ) : null}
-        {saveAndPanelButtons}
+        {isRunning ? (
+          <button
+            className="capture-btn stop"
+            onClick={() =>
+              sendCommand({ type: "STOP_CAPTURE" }, "현재 수집을 종료합니다.")
+            }
+            disabled={!tabReady}
+          >
+            {UI_TEXT.stopCapture}
+          </button>
+        ) : (
+          <button
+            className="capture-btn"
+            onClick={() =>
+              sendCommand(
+                { type: "START_CAPTURE" },
+                "현재 탭에서 수집을 시작합니다.",
+              )
+            }
+            disabled={!tabReady || !captureReady}
+          >
+            {UI_TEXT.startCapture}
+          </button>
+        )}
+        {saveButtons}
         {presets.length ? (
           <div className="preset-row" aria-label="즐겨 찾는 페이지">
             {presets.slice(0, 4).map((preset) => (
@@ -642,7 +729,9 @@ export default function App({ surface = "popup" }: AppProps) {
             <button className="ghost" onClick={() => void openSidePanel()}>
               사이드 패널
             </button>
-          ) : null}
+          ) : (
+            openInPagePanelButton
+          )}
         </nav>
       </section>
     </div>

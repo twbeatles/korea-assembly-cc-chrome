@@ -13,15 +13,27 @@ export const controlsStyle = `  .action-grid {
     background: #713f00;
   }
 
-  .export-details,
-  .advanced {
+  /* 닫혀 있으면 한 줄에 나란히, 열면 그 항목이 전체 폭을 쓴다. */
+  .more-row {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
     border-top: 1px solid var(--line-soft);
+  }
+
+  .more-row > details {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .more-row > details[open] {
+    flex-basis: 100%;
   }
 
   .export-details summary,
   .advanced summary {
     cursor: pointer;
-    padding: 6px 2px;
+    padding: 7px 2px;
     color: var(--navy-600);
     font-size: 12px;
     font-weight: 600;
@@ -114,6 +126,10 @@ export const controlsStyle = `  .action-grid {
   .footer-actions button:hover:not(:disabled) {
     background: var(--tint-200);
     color: var(--navy-900);
+  }
+
+  button:active:not(:disabled) {
+    filter: brightness(0.94);
   }
 
   button:disabled {

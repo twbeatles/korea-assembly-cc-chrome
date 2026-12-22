@@ -12,6 +12,9 @@
   --tint-200: #eef3f9;
   --tint-300: #dfe8f4;
   --tint-400: #c6d4e6;
+  /* 옅은 배경 위 강조 글자. 버튼 배경용 --navy-900 과 달리 다크에서 밝아진다. */
+  --ink-strong: #0f2a4a;
+  --surface: #fff;
   --line-soft: rgba(20, 54, 90, 0.08);
   --line-strong: rgba(20, 54, 90, 0.14);
 
@@ -31,7 +34,7 @@ body {
 .confirm-dialog {
   width: min(420px, 100%);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 24px 64px rgba(15, 42, 74, 0.28);
   padding: 20px 22px 16px;
   color: var(--ink-900);
@@ -73,7 +76,7 @@ dialog.confirm-dialog::backdrop {
 }
 
 .confirm-dialog-actions .secondary {
-  background: #eef2f8;
+  background: var(--tint-300);
   color: var(--ink-900);
   box-shadow: none;
 }
@@ -94,6 +97,10 @@ button:hover:not(:disabled) {
   background: var(--navy-900);
 }
 
+button:active:not(:disabled) {
+  filter: brightness(0.94);
+}
+
 button:disabled {
   cursor: not-allowed;
   opacity: 0.42;
@@ -111,7 +118,7 @@ button.secondary {
 
 button.secondary:hover:not(:disabled) {
   background: var(--tint-400);
-  color: var(--navy-900);
+  color: var(--ink-strong);
 }
 
 /* ── Shell ───────────────────────────────────── */
@@ -166,7 +173,6 @@ button.secondary:hover:not(:disabled) {
   padding: 7px 12px;
   border-radius: 8px;
   background: var(--tint-200);
-  border-left: 3px solid var(--navy-400);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -193,7 +199,7 @@ button.secondary:hover:not(:disabled) {
 }
 
 .hero-status.long-task-status {
-  border-left-color: var(--navy-800);
+  background: var(--tint-300);
 }
 
 /* ── Main layout ─────────────────────────────── */
@@ -208,7 +214,7 @@ button.secondary:hover:not(:disabled) {
 
 .session-list,
 .session-detail {
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line-soft);
   border-radius: 12px;
   padding: 12px;
@@ -277,6 +283,9 @@ button.secondary:hover:not(:disabled) {
 }
 
 .favorite-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 28px;
   padding: 0;
   background: transparent;
@@ -311,8 +320,8 @@ button.secondary:hover:not(:disabled) {
 .session-item.active,
 .session-item.active:hover:not(:disabled) {
   background: var(--tint-300);
-  color: var(--navy-900);
-  box-shadow: inset 3px 0 0 var(--navy-800);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 1px var(--tint-400);
 }
 
 .session-item strong,
@@ -422,6 +431,15 @@ button.danger {
 
 button.danger:hover:not(:disabled) {
   background: #ffe0df;
+  color: #7e1712;
+}
+
+button.danger-solid {
+  background: #9b211b;
+}
+
+button.danger-solid:hover:not(:disabled) {
+  background: #7e1712;
 }
 
 /* ── Stats (한 줄 요약) ───────────────────────── */
@@ -568,7 +586,7 @@ button.danger:hover:not(:disabled) {
   resize: vertical;
   font: inherit;
   line-height: 1.55;
-  background: #fff;
+  background: var(--surface);
 }
 
 .note-actions {
@@ -592,7 +610,7 @@ button.danger:hover:not(:disabled) {
   padding: 7px 10px;
   box-sizing: border-box;
   font-size: 13px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .search-input.narrow {
@@ -640,7 +658,17 @@ summary:focus-visible {
   font-size: 12px;
   font-weight: 700;
   color: var(--navy-600);
-  margin: 4px 0 -4px;
+  margin: 4px 0 6px;
+}
+
+.output-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.output-groups > section {
+  min-width: 0;
 }
 
 /* ── Export / copy rows ──────────────────────── */
@@ -671,7 +699,7 @@ summary:focus-visible {
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   font: inherit;
-  background: #fff;
+  background: var(--surface);
   color: var(--ink-900);
 }
 
@@ -792,12 +820,16 @@ summary:focus-visible {
 }
 
 .entry-card time {
+  font-variant-numeric: tabular-nums;
   color: var(--navy-400);
   font-size: 11px;
 }
 
 .entry-card p {
   margin: 0;
+  max-width: 75ch;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.6;
 }
@@ -806,28 +838,27 @@ summary:focus-visible {
   color: var(--navy-500);
 }
 
-/* 행별 보조 동작은 작게 두고, 행에 올리거나 포커스할 때 또렷하게 한다. */
+/* 행별 보조 동작은 배경 없이 작게 둔다. */
 .entry-card > .note-actions button {
   background: transparent;
   color: var(--navy-500);
   font-size: 11px;
   font-weight: 600;
+  min-height: 24px;
   padding: 2px 6px;
-  opacity: 0.6;
 }
 
-.entry-card-row:hover .entry-card > .note-actions button,
-.entry-card > .note-actions button:focus-visible {
-  opacity: 1;
+.entry-card > .note-actions {
+  margin-left: -6px;
 }
 
 .entry-card > .note-actions button:hover:not(:disabled) {
   background: var(--tint-300);
-  color: var(--navy-900);
+  color: var(--ink-strong);
 }
 
 .entry-card > .note-actions button:disabled {
-  opacity: 0.35;
+  opacity: 0.42;
 }
 
 .split-editor {
@@ -887,6 +918,10 @@ summary:focus-visible {
     --navy-600: #a9c2da;
     --navy-500: #8fa9c2;
     --navy-400: #7d99b5;
+    --ink-strong: #f2f6fb;
+    --surface: #112335;
+    --navy-800: #24609f;
+    --navy-900: #2f6fb2;
     --ink-900: #e8eef5;
     --ink-700: #cfdae6;
     --ink-500: #9db1c4;
@@ -899,11 +934,6 @@ summary:focus-visible {
 
     color: var(--ink-900);
     background: #0c1828;
-  }
-
-  .session-list,
-  .session-detail {
-    background: #112335;
   }
 
   button.secondary {
@@ -948,6 +978,28 @@ summary:focus-visible {
 
   button.danger:hover:not(:disabled) {
     background: #4c1d1a;
+    color: #ffc9c5;
+  }
+
+  button.danger-solid,
+  button.danger-solid:hover:not(:disabled) {
+    color: #fff;
+  }
+
+  /* 발언자 B 의 원래 색(#1e1e1e)은 어두운 배경에서 보이지 않는다. */
+  .entry-card.speaker-secondary {
+    border-left-color: #b8c6d6 !important;
+  }
+
+  .entry-card .speaker-badge,
+  .entry-card.speaker-secondary .speaker-badge {
+    background: rgba(200, 215, 232, 0.18);
+    color: #dce6f0;
+  }
+
+  .entry-card.speaker-primary .speaker-badge {
+    background: rgba(80, 180, 205, 0.2);
+    color: #8fd6e8;
   }
 
   .warning-box {

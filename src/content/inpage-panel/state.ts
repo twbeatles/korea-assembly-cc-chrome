@@ -14,6 +14,7 @@ export function buildInPagePanelState(
     recentCopyLineCount: number;
     showSpeakerHighlight?: boolean;
     exportSpeakerEnabled?: boolean;
+    narrow?: boolean;
     livePreviewText: string;
     liveRows: LivePanelRow[];
     canClearSession: boolean;
@@ -29,6 +30,7 @@ export function buildInPagePanelState(
     statusLabel: getCaptureStatusLabel(snapshot.status),
     committeeName: snapshot.committeeName || snapshot.title || UI_TEXT.appName,
     startedAt: snapshot.startedAt,
+    endedAt: snapshot.endedAt,
     lastPersistedAt: snapshot.lastPersistedAt,
     previewText: snapshot.previewText,
     livePreviewText: options.livePreviewText || snapshot.previewText,
@@ -39,6 +41,7 @@ export function buildInPagePanelState(
     recentCopyLineCount: options.recentCopyLineCount,
     showSpeakerHighlight: options.showSpeakerHighlight === true,
     exportSpeakerEnabled: options.exportSpeakerEnabled === true,
+    narrow: options.narrow === true,
     notice: options.notice,
     hasPersistableContent: snapshot.hasPersistableContent,
     canClearSession: options.canClearSession,

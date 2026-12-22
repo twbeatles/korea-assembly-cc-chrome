@@ -17,6 +17,22 @@ export const headerStyle = `  .title-group h1,
     text-overflow: ellipsis;
   }
 
+  .meeting-name {
+    margin: 2px 0 0;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--navy-500);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .meeting-name[hidden],
+  .section-count[hidden],
+  .stat[hidden] {
+    display: none;
+  }
+
   .status-badge,
   .mode-badge,
   .section-count {

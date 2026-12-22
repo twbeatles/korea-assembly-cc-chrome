@@ -14,9 +14,7 @@ export function SettingsSection(props: {
           <p className="settings-section-lead">{props.lead}</p>
         ) : null}
       </header>
-      <div className="settings-section-body settings-grid">
-        {props.children}
-      </div>
+      <div className="settings-section-body">{props.children}</div>
     </section>
   );
 }

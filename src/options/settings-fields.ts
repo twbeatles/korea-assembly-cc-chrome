@@ -21,6 +21,7 @@ export const TOGGLE_FIELDS: Array<keyof ExtensionSettings> = [
   "autoStartEnabled",
   "filterUnconfirmedEnabled",
   "panelSpeakerHighlightEnabled",
+  "panelNarrowEnabled",
   "txtExportTimestampsEnabled",
   "txtExportSpeakerEnabled",
   "txtExportEntryNotesEnabled",

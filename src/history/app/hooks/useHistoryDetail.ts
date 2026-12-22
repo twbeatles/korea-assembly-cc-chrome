@@ -404,12 +404,12 @@ export function useHistoryDetail({
           unknown: speakerUnknownDraft.trim(),
         },
       });
-      requestRefresh("세션 메타데이터를 저장했습니다.");
+      requestRefresh("분류·발언자를 저장했습니다.");
     } catch (error) {
       setMessage(
         error instanceof Error
           ? error.message
-          : "세션 메타데이터 저장에 실패했습니다.",
+          : "분류·발언자 저장에 실패했습니다.",
       );
     }
   };

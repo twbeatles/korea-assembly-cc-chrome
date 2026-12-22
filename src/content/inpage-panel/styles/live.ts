@@ -51,6 +51,8 @@ export const liveStyle = `  .preview-box,
     flex-direction: column;
     overflow: auto;
     min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--tint-400) transparent;
   }
 
   .scroll-jump {
@@ -77,7 +79,12 @@ export const liveStyle = `  .preview-box,
   }
 
   .live-row {
-    padding: 8px 10px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 10px;
+    justify-items: start;
+    padding: 7px 10px;
     border-bottom: 1px solid var(--line-soft);
   }
 
@@ -103,13 +110,16 @@ export const liveStyle = `  .preview-box,
   }
 
   .live-row time {
-    margin-right: 6px;
+    grid-column: 1;
+    line-height: 22px;
     color: var(--navy-400);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
 
   .live-row .speaker-badge {
+    grid-column: 1;
+    align-self: start;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -134,10 +144,12 @@ export const liveStyle = `  .preview-box,
   }
 
   .live-row p {
-    margin: 2px 0 0;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    margin: 0;
     color: var(--ink-900);
     font-size: 14px;
-    line-height: 1.6;
+    line-height: 22px;
     word-break: keep-all;
     overflow-wrap: anywhere;
   }
@@ -145,7 +157,10 @@ export const liveStyle = `  .preview-box,
   .empty-text {
     margin: auto;
     padding: 16px;
+    max-width: 260px;
     text-align: center;
+    text-wrap: balance;
+    word-break: keep-all;
     color: var(--navy-500);
     font-size: 13px;
     line-height: 1.6;
@@ -157,14 +172,16 @@ export const liveStyle = `  .preview-box,
     padding: 7px 10px;
     border-radius: var(--radius-sm);
     background: var(--tint-200);
-    border-left: 3px solid var(--navy-400);
     font-size: 12px;
     color: var(--ink-500);
     line-height: 1.5;
     flex-shrink: 0;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
   .notice[hidden] {

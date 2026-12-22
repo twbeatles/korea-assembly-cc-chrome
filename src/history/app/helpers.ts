@@ -137,6 +137,29 @@ export function formatDate(value: string | null): string {
   return new Date(value).toLocaleString("ko-KR");
 }
 
+/** 자막 행 시각. 회의 시작일과 같은 날이면 시각만, 자정을 넘기면 날짜까지 보여 준다. */
+export function formatEntryTime(
+  value: string | null,
+  sessionStartedAt: string | null,
+): string {
+  if (!value) {
+    return "-";
+  }
+  const date = new Date(value);
+  if (
+    sessionStartedAt &&
+    new Date(sessionStartedAt).toDateString() !== date.toDateString()
+  ) {
+    return formatDate(value);
+  }
+  return date.toLocaleTimeString("ko-KR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
 export function getSessionSegmentLabel(
   session: Pick<SessionRecord, "segmentNumber">,
 ): string {

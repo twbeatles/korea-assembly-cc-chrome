@@ -22,6 +22,7 @@ export interface InPagePanelState {
   statusLabel: string;
   committeeName: string;
   startedAt: string | null;
+  endedAt: string | null;
   lastPersistedAt: string | null;
   previewText: string;
   livePreviewText: string;
@@ -34,6 +35,8 @@ export interface InPagePanelState {
   showSpeakerHighlight: boolean;
   /** 내보내기·복사에 발언자 접두 포함 */
   exportSpeakerEnabled: boolean;
+  /** 영상을 덜 가리도록 좁은 폭으로 표시 */
+  narrow: boolean;
   notice: string;
   hasPersistableContent: boolean;
   canClearSession: boolean;
@@ -63,6 +66,8 @@ export interface InPagePanelActions {
   onSetSpeakerHighlight: (enabled: boolean) => void;
   /** 내보내기·복사 발언자 포함 on/off (설정 저장) */
   onSetExportSpeaker: (enabled: boolean) => void;
+  /** 패널 좁은 폭 on/off (설정 저장) */
+  onSetNarrow: (enabled: boolean) => void;
 }
 
 export interface InPagePanelController {

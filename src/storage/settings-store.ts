@@ -212,6 +212,10 @@ function sanitizeSettings(settings: StoredSettings): ExtensionSettings {
       typeof settings.panelSpeakerHighlightEnabled === "boolean"
         ? settings.panelSpeakerHighlightEnabled
         : DEFAULT_EXTENSION_SETTINGS.panelSpeakerHighlightEnabled,
+    panelNarrowEnabled:
+      typeof settings.panelNarrowEnabled === "boolean"
+        ? settings.panelNarrowEnabled
+        : DEFAULT_EXTENSION_SETTINGS.panelNarrowEnabled,
     runningAutoSaveEnabled:
       typeof settings.runningAutoSaveEnabled === "boolean"
         ? settings.runningAutoSaveEnabled

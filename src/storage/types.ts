@@ -34,6 +34,8 @@ export interface ExtensionSettings {
   txtExportEntryNotesEnabled: boolean;
   /** 우측 패널 수집된 자막에 발언자 색·뱃지 표시 */
   panelSpeakerHighlightEnabled: boolean;
+  /** 우측 패널을 좁은 폭(320px)으로 표시 */
+  panelNarrowEnabled: boolean;
   runningAutoSaveEnabled: boolean;
   runningAutoSaveDebounceMs: number;
   recentCopyLineCount: number;

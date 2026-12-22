@@ -12,6 +12,9 @@
   --tint-200: #eef3f9;
   --tint-300: #dfe8f4;
   --tint-400: #c6d4e6;
+  /* 옅은 배경 위 강조 글자. 버튼 배경용 --navy-900 과 달리 다크에서 밝아진다. */
+  --ink-strong: #0f2a4a;
+  --surface: #fff;
   --line-soft: rgba(20, 54, 90, 0.1);
   --radius-md: 10px;
   --radius-sm: 8px;
@@ -64,7 +67,7 @@ button.secondary {
 
 button.secondary:hover:not(:disabled) {
   background: var(--tint-400);
-  color: var(--navy-900);
+  color: var(--ink-strong);
 }
 
 button.ghost {
@@ -77,7 +80,11 @@ button.ghost {
 
 button.ghost:hover:not(:disabled) {
   background: var(--tint-200);
-  color: var(--navy-900);
+  color: var(--ink-strong);
+}
+
+button:active:not(:disabled) {
+  filter: brightness(0.94);
 }
 
 button:disabled {
@@ -105,6 +112,15 @@ button:disabled {
 .popup-header h1 {
   margin: 0;
   font-size: 14px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .status-badge {
@@ -173,7 +189,7 @@ button:disabled {
   gap: 6px;
   padding: 10px;
   border-radius: var(--radius-md);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line-soft);
 }
 
@@ -257,9 +273,11 @@ button:disabled {
   font-size: 12px;
   color: var(--ink-700);
   line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  /* 넘치면 앞부분을 자르고 가장 최근 글자를 남긴다. */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 4.5em;
   overflow: hidden;
 }
 
@@ -271,8 +289,8 @@ button:disabled {
 }
 
 .capture-btn {
-  font-size: 14px;
-  padding: 11px 14px;
+  font-size: 13px;
+  padding: 10px 14px;
 }
 
 .capture-btn.stop {
@@ -281,6 +299,10 @@ button:disabled {
 
 .capture-btn.stop:hover:not(:disabled) {
   background: #713f00;
+}
+
+.save-open-row button {
+  font-size: 12.5px;
 }
 
 .save-open-row,
@@ -300,6 +322,7 @@ button:disabled {
 
 .nav-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 2px;
   padding-top: 6px;
@@ -308,9 +331,26 @@ button:disabled {
 
 /* ── Side panel subtitle monitor ─────────────── */
 
+/* 창 높이에 고정하고 자막 목록만 스크롤한다. 조작 버튼은 항상 보인다. */
 .sidepanel-shell {
-  min-height: 100%;
-  grid-template-rows: auto auto minmax(200px, 1fr) auto;
+  height: 100%;
+  min-height: 400px;
+  align-content: stretch;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.sidepanel-shell .nav-actions button {
+  padding-inline: 3px;
+}
+
+.summary button {
+  font-size: 13px;
+}
+
+.sidepanel-shell .summary {
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
 .sidepanel-subtitle-panel {
@@ -353,19 +393,45 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.sidepanel-subtitle-shell {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+
+.scroll-jump {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  box-shadow: 0 6px 14px rgba(17, 44, 82, 0.25);
+}
+
 .sidepanel-subtitle-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--tint-400) transparent;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line-soft);
 }
 
 .sidepanel-subtitle-row {
-  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  padding: 7px 10px;
   border-bottom: 1px solid var(--line-soft);
 }
 
@@ -374,33 +440,31 @@ button:disabled {
 }
 
 .sidepanel-subtitle-row time {
+  line-height: 22px;
   color: var(--navy-400);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .sidepanel-subtitle-row p {
-  margin: 2px 0 0;
+  margin: 0;
   color: var(--ink-900);
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 22px;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
 .empty-text {
   margin: auto;
+  max-width: 260px;
+  text-wrap: balance;
+  word-break: keep-all;
   padding: 16px;
   text-align: center;
   color: var(--navy-500);
   font-size: 13px;
   line-height: 1.6;
-}
-
-.subtitle-list-note {
-  margin: 0;
-  color: var(--navy-500);
-  font-size: 11px;
 }
 
 /* ── Dark mode ─────────────────────────────────── */
@@ -411,6 +475,10 @@ button:disabled {
     --navy-600: #a9c2da;
     --navy-500: #8fa9c2;
     --navy-400: #7d99b5;
+    --ink-strong: #f2f6fb;
+    --surface: #13253a;
+    --navy-800: #24609f;
+    --navy-900: #2f6fb2;
     --ink-900: #e8eef5;
     --ink-700: #cfdae6;
     --ink-500: #9db1c4;
@@ -429,11 +497,6 @@ button:disabled {
     color: var(--ink-900);
   }
 
-  .summary,
-  .sidepanel-subtitle-list {
-    background: #13253a;
-  }
-
   .feedback-toast.success {
     background: #123f22;
     color: #9fe0b3;
@@ -447,6 +510,15 @@ button:disabled {
   .warning-box {
     background: #3a2c10;
     color: #ffd98a;
+  }
+
+  .status-line.unsupported {
+    color: #ffcf7a;
+  }
+
+  .status-badge.running {
+    background: #123f22;
+    color: #9fe0b3;
   }
 
   .status-badge.stopped {

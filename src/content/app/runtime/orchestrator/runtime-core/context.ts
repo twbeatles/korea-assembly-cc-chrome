@@ -106,6 +106,7 @@ export function createRuntimeCoreContext(): RuntimeCoreContext {
       txtExportSpeakerEnabled: false,
       txtExportEntryNotesEnabled: false,
       panelSpeakerHighlightEnabled: false,
+      panelNarrowEnabled: false,
       runningAutoSaveEnabled: true,
       runningAutoSaveDebounceMs: 800,
       recentCopyLineCount: 5,

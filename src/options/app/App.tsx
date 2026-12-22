@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useState } from "react";
+
+import { confirmDestructiveAction } from "../../shared/accessible-confirm";
 
 import {
   POPUP_PORT_NAME,
@@ -73,6 +75,13 @@ export default function App() {
     string | undefined
   >(undefined);
   const [message, setMessage] = useState("설정을 불러오는 중입니다.");
+  const [messageIsError, setMessageIsError] = useState(false);
+
+  /** 저장 막대에 표시할 결과. 편집을 이어 가면 기본 안내로 돌아간다. */
+  const showResult = (text: string, isError = false): void => {
+    setMessage(text);
+    setMessageIsError(isError);
+  };
   const [presetDraft, setPresetDraft] = useState(EMPTY_PRESET_DRAFT);
   const [view, setView] = useState<OptionsView>(getInitialView);
   const [diagnosticsTabId] = useState<number | null>(
@@ -461,6 +470,7 @@ export default function App() {
     key: K,
     value: ExtensionSettings[K],
   ): void => {
+    showResult(SETTINGS_DEFAULT_MESSAGE);
     setSettings((current) =>
       current ? { ...current, [key]: value } : current,
     );
@@ -480,11 +490,14 @@ export default function App() {
     const name = presetDraft.name.trim();
     const url = presetDraft.url.trim();
     if (!name || !url || !isSupportedAssemblyUrl(url)) {
-      setMessage("프리셋 이름과 지원되는 국회 플레이어 URL을 입력하세요.");
+      showResult(
+        "프리셋 이름과 지원되는 국회 플레이어 URL을 입력하세요.",
+        true,
+      );
       return;
     }
     if ((settings.presets ?? []).some((preset) => preset.url === url)) {
-      setMessage("이미 같은 URL의 프리셋이 있습니다.");
+      showResult("이미 같은 URL의 프리셋이 있습니다.", true);
       return;
     }
     updateField("presets", [
@@ -498,7 +511,7 @@ export default function App() {
       },
     ]);
     setPresetDraft(EMPTY_PRESET_DRAFT);
-    setMessage("프리셋을 추가했습니다. 저장을 눌러 확정하세요.");
+    showResult("프리셋을 추가했습니다. 저장을 눌러 확정하세요.");
   };
 
   const handleUpdatePreset = <K extends keyof AssemblyPreset>(
@@ -526,6 +539,7 @@ export default function App() {
   };
 
   const handleNumberDraftChange = (field: NumberField, value: string): void => {
+    showResult(SETTINGS_DEFAULT_MESSAGE);
     setNumberDrafts((current) =>
       current
         ? {
@@ -589,6 +603,7 @@ export default function App() {
       return;
     }
 
+    showResult(SETTINGS_DEFAULT_MESSAGE);
     const thresholds = SESSION_SEGMENT_PRESETS[preset];
     setSettings((current) =>
       current
@@ -636,7 +651,7 @@ export default function App() {
     if (Object.keys(draftErrors).length > 0 || nextFilenameError) {
       setNumberFieldErrors(draftErrors);
       setFilenamePatternError(nextFilenameError);
-      setMessage("잘못된 입력을 먼저 고쳐주세요.");
+      showResult("잘못된 입력을 먼저 고쳐주세요.", true);
       const firstInvalidField = NUMBER_FIELDS.find(
         (field) => draftErrors[field],
       );
@@ -650,7 +665,7 @@ export default function App() {
       return;
     }
     if (!isDirty) {
-      setMessage("저장할 변경사항이 없습니다.");
+      showResult("저장할 변경사항이 없습니다.");
       return;
     }
     const presetUrls = new Set<string>();
@@ -658,11 +673,14 @@ export default function App() {
       const name = preset.name.trim();
       const url = preset.url.trim();
       if (!name || !isSupportedAssemblyUrl(url)) {
-        setMessage("프리셋 이름과 지원되는 국회 플레이어 URL을 확인하세요.");
+        showResult(
+          "프리셋 이름과 지원되는 국회 플레이어 URL을 확인하세요.",
+          true,
+        );
         return;
       }
       if (presetUrls.has(url)) {
-        setMessage("중복된 프리셋 URL을 하나만 남겨주세요.");
+        showResult("중복된 프리셋 URL을 하나만 남겨주세요.", true);
         return;
       }
       presetUrls.add(url);
@@ -683,10 +701,11 @@ export default function App() {
       setNumberDrafts(buildNumberDraftState(next));
       setNumberFieldErrors({});
       setFilenamePatternError(undefined);
-      setMessage("설정을 저장했습니다.");
+      showResult("설정을 저장했습니다.");
     } catch (error: unknown) {
-      setMessage(
+      showResult(
         error instanceof Error ? error.message : "설정을 저장하지 못했습니다.",
+        true,
       );
     } finally {
       setIsSaving(false);
@@ -694,6 +713,16 @@ export default function App() {
   };
 
   const handleReset = async (): Promise<void> => {
+    const confirmed = await confirmDestructiveAction(
+      "모든 설정을 기본값으로 되돌리고 저장된 프리셋을 지웁니다. 되돌릴 수 없습니다.",
+      {
+        title: "기본값으로 되돌리기",
+        confirmLabel: "되돌리기",
+      },
+    );
+    if (!confirmed) {
+      return;
+    }
     try {
       const next = await resetSettings();
       setSettings(next);
@@ -701,12 +730,13 @@ export default function App() {
       setNumberDrafts(buildNumberDraftState(next));
       setNumberFieldErrors({});
       setFilenamePatternError(undefined);
-      setMessage("기본값으로 되돌렸습니다.");
+      showResult("기본값으로 되돌렸습니다.");
     } catch (error: unknown) {
-      setMessage(
+      showResult(
         error instanceof Error
           ? error.message
           : "기본값으로 되돌리지 못했습니다.",
+        true,
       );
     }
   };
@@ -714,6 +744,16 @@ export default function App() {
   const handleViewChange = (nextView: OptionsView): void => {
     setView(nextView);
     updateUrl(nextView, diagnosticsTabId);
+  };
+
+  const handleViewKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+      return;
+    }
+    event.preventDefault();
+    const nextView = view === "settings" ? "diagnostics" : "settings";
+    handleViewChange(nextView);
+    document.getElementById(`options-tab-${nextView}`)?.focus();
   };
 
   const handleDiagnosticsRefresh = (): void => {
@@ -760,7 +800,11 @@ export default function App() {
   };
 
   if (!settings || !numberDrafts) {
-    return <main className="options-shell">설정을 불러오는 중입니다.</main>;
+    return (
+      <main className="options-shell">
+        <p role="status">{message}</p>
+      </main>
+    );
   }
 
   return (
@@ -769,17 +813,25 @@ export default function App() {
         <div>
           <h1>{view === "diagnostics" ? "수집 진단" : "환경 설정"}</h1>
           <p className="hero-message">
-            {view === "diagnostics" ? diagnosticsMessage : message}
+            {view === "diagnostics"
+              ? diagnosticsMessage
+              : SETTINGS_DEFAULT_MESSAGE}
           </p>
         </div>
-        <div className="view-toggle" role="tablist" aria-label="환경 설정 메뉴">
+        <div
+          className="view-toggle"
+          role="tablist"
+          aria-label="환경 설정 메뉴"
+          onKeyDown={handleViewKeyDown}
+        >
           <button
             type="button"
             role="tab"
+            id="options-tab-settings"
+            aria-controls="options-panel"
             aria-selected={view === "settings"}
-            className={
-              view === "settings" ? "view-button" : "view-button secondary"
-            }
+            tabIndex={view === "settings" ? 0 : -1}
+            className="view-button"
             onClick={() => handleViewChange("settings")}
           >
             설정
@@ -787,10 +839,11 @@ export default function App() {
           <button
             type="button"
             role="tab"
+            id="options-tab-diagnostics"
+            aria-controls="options-panel"
             aria-selected={view === "diagnostics"}
-            className={
-              view === "diagnostics" ? "view-button" : "view-button secondary"
-            }
+            tabIndex={view === "diagnostics" ? 0 : -1}
+            className="view-button"
             onClick={() => handleViewChange("diagnostics")}
           >
             수집 진단
@@ -798,229 +851,239 @@ export default function App() {
         </div>
       </header>
 
-      {view === "settings" ? (
-        <SettingsView
-          settings={settings}
-          numberDrafts={numberDrafts}
-          numberFieldErrors={numberFieldErrors}
-          filenamePatternError={filenamePatternError}
-          presetDraft={presetDraft}
-          hasFieldErrors={hasFieldErrors}
-          isDirty={isDirty}
-          isSaving={isSaving}
-          updateField={updateField}
-          handleNumberDraftChange={handleNumberDraftChange}
-          handleNumberDraftBlur={handleNumberDraftBlur}
-          handleSegmentPresetChange={handleSegmentPresetChange}
-          setFilenamePatternError={setFilenamePatternError}
-          handlePresetDraftChange={handlePresetDraftChange}
-          handleAddPreset={handleAddPreset}
-          handleUpdatePreset={handleUpdatePreset}
-          handleRemovePreset={handleRemovePreset}
-          handleSave={() => {
-            void handleSave();
-          }}
-          handleReset={() => {
-            void handleReset();
-          }}
-        />
-      ) : (
-        <section className="diagnostics-panel">
-          <div className="diagnostics-header">
-            <div>
-              <p className="eyebrow">선택한 탭 기준</p>
-              <h2>수집 진단</h2>
-            </div>
-            <span className={`status-badge ${snapshot?.status ?? "idle"}`}>
-              {snapshot ? getCaptureStatusLabel(snapshot.status) : "연결 전"}
-            </span>
-          </div>
+      <div
+        id="options-panel"
+        role="tabpanel"
+        aria-labelledby={`options-tab-${view}`}
+      >
+        {view === "settings" ? (
+          <SettingsView
+            resultMessage={message === SETTINGS_DEFAULT_MESSAGE ? "" : message}
+            resultIsError={messageIsError}
+            settings={settings}
+            numberDrafts={numberDrafts}
+            numberFieldErrors={numberFieldErrors}
+            filenamePatternError={filenamePatternError}
+            presetDraft={presetDraft}
+            hasFieldErrors={hasFieldErrors}
+            isDirty={isDirty}
+            isSaving={isSaving}
+            updateField={updateField}
+            handleNumberDraftChange={handleNumberDraftChange}
+            handleNumberDraftBlur={handleNumberDraftBlur}
+            handleSegmentPresetChange={handleSegmentPresetChange}
+            setFilenamePatternError={setFilenamePatternError}
+            handlePresetDraftChange={handlePresetDraftChange}
+            handleAddPreset={handleAddPreset}
+            handleUpdatePreset={handleUpdatePreset}
+            handleRemovePreset={handleRemovePreset}
+            handleSave={() => {
+              void handleSave();
+            }}
+            handleReset={() => {
+              void handleReset();
+            }}
+          />
+        ) : (
+          <section className="diagnostics-panel">
+            <section>
+              <div className="diagnostics-header">
+                <div>
+                  <h2>현재 수집 상태</h2>
+                  <p>선택한 중계 탭 기준입니다.</p>
+                </div>
+                <span className={`status-badge ${snapshot?.status ?? "idle"}`}>
+                  {snapshot
+                    ? getCaptureStatusLabel(snapshot.status)
+                    : "연결 전"}
+                </span>
+              </div>
 
-          <div className="meta-grid">
-            <div className="meta-row">
-              <span>작동 상태</span>
-              <strong>
-                {unsupported
-                  ? "지원되지 않음"
-                  : tabReady
-                    ? "연결됨"
-                    : "대기 중"}
-              </strong>
-            </div>
-            <div className="meta-row">
-              <span>회의 이름</span>
-              <strong>
-                {snapshot?.committeeName || snapshot?.title || "-"}
-              </strong>
-            </div>
-            <div className="meta-row">
-              <span>모인 자막</span>
-              <strong>{snapshot?.subtitleCount ?? 0}문장</strong>
-            </div>
-            <div className="meta-row">
-              <span>글자 수</span>
-              <strong>{snapshot?.charCount ?? 0}자</strong>
-            </div>
-            <div className="meta-row">
-              <span>수집 방식</span>
-              <strong>{getCaptureModeSummary(snapshot)}</strong>
-            </div>
-            <div className="meta-row">
-              <span>페이지 구조</span>
-              <strong>{snapshot?.diagnostics.structureWarning || "-"}</strong>
-            </div>
-            <div className="meta-row">
-              <span>최근 저장</span>
-              <strong>
-                {snapshot?.lastPersistedAt
-                  ? new Date(snapshot.lastPersistedAt).toLocaleString("ko-KR")
-                  : "-"}
-              </strong>
-            </div>
-            <div className="meta-row">
-              <span>세그먼트 전환</span>
-              <strong>
-                {snapshot?.diagnostics.segmentRollover
-                  ? snapshot.diagnostics.segmentRollover.inFlight
-                    ? "전환 중"
-                    : "대기"
-                  : "-"}
-              </strong>
-            </div>
-            <div className="meta-row">
-              <span>롤오버 이벤트 버퍼</span>
-              <strong>
-                {snapshot?.diagnostics.segmentRollover
-                  ? `${snapshot.diagnostics.segmentRollover.queueSize} / ${snapshot.diagnostics.segmentRollover.queueMax}`
-                  : "-"}
-              </strong>
-            </div>
-            <div className="meta-row">
-              <span>롤오버 중 버린 이벤트(누적)</span>
-              <strong>
-                {snapshot?.diagnostics.segmentRollover
-                  ? `${snapshot.diagnostics.segmentRollover.droppedTotal}건`
-                  : "-"}
-              </strong>
-            </div>
-            <div className="meta-row">
-              <span>저장 가능 상태</span>
-              <strong>
-                {snapshot?.diagnostics.persistabilityState ?? "-"}
-                {snapshot?.diagnostics.persistabilityHint
-                  ? ` · ${snapshot.diagnostics.persistabilityHint}`
-                  : ""}
-              </strong>
-            </div>
-          </div>
-
-          <section className="diagnostics-subsection">
-            <div className="subsection-header">
-              <h3>최근 저장 복구</h3>
-              <p>브라우저가 갑자기 닫힌 뒤 자동으로 복구한 기록입니다.</p>
-            </div>
-            <div className="meta-grid">
-              <div className="meta-row">
-                <span>마지막 확인</span>
-                <strong>
-                  {persistReplayDiagnostics.lastReplayAt
-                    ? new Date(
-                        persistReplayDiagnostics.lastReplayAt,
-                      ).toLocaleString("ko-KR")
-                    : "-"}
-                </strong>
-              </div>
-              <div className="meta-row">
-                <span>복구된 기록</span>
-                <strong>
-                  {persistReplayDiagnostics.lastReplayReplayedCount}건
-                </strong>
-              </div>
-              <div className="meta-row">
-                <span>정리된 이전 수집</span>
-                <strong>
-                  {persistReplayDiagnostics.lastCleanupClosedCount}건
-                </strong>
-              </div>
-              <div className="meta-row">
-                <span>실패한 복구</span>
-                <strong>
-                  {persistReplayDiagnostics.lastReplayFailedCount +
-                    persistReplayDiagnostics.lastCleanupFailedCount}
-                  건
-                </strong>
-              </div>
-              <div className="meta-row">
-                <span>대기 중인 복구</span>
-                <strong>
-                  {queuedExitCount === null ? "-" : `${queuedExitCount}건`}
-                </strong>
-              </div>
-              {visibleDeadLetterSessionIds.length > 0 && (
+              <dl className="meta-grid">
                 <div className="meta-row">
-                  <span>재시도 중단된 복구</span>
-                  <strong>
-                    {visibleDeadLetterSessionIds.length}건 (
-                    {visibleDeadLetterSessionIds.slice(0, 3).join(", ")}
-                    {visibleDeadLetterSessionIds.length > 3 ? " 외" : ""})
-                  </strong>
+                  <dt>작동 상태</dt>
+                  <dd>
+                    {unsupported
+                      ? "지원되지 않음"
+                      : tabReady
+                        ? "연결됨"
+                        : "대기 중"}
+                  </dd>
                 </div>
-              )}
-              <div className="meta-row">
-                <span>마지막 종료 전 저장</span>
-                <strong>
-                  {persistReplayDiagnostics.lastPageExitPersistAttemptAt
-                    ? new Date(
-                        persistReplayDiagnostics.lastPageExitPersistAttemptAt,
-                      ).toLocaleString("ko-KR")
-                    : "-"}
-                </strong>
-              </div>
-              <div className="meta-row">
-                <span>종료 전 저장 내용</span>
-                <strong>
-                  {persistReplayDiagnostics.lastPageExitPersistSessionId ?? "-"}{" "}
-                  / {persistReplayDiagnostics.lastPageExitPersistEntryCount}
-                </strong>
-              </div>
-              {visibleDiagnosticsErrors.map((row) => (
-                <div className="meta-row" key={row.label}>
-                  <span>{row.label}</span>
-                  <strong>{row.value}</strong>
+                <div className="meta-row">
+                  <dt>회의 이름</dt>
+                  <dd>{snapshot?.committeeName || snapshot?.title || "-"}</dd>
                 </div>
-              ))}
-            </div>
-            <div className="retry-row">
+                <div className="meta-row">
+                  <dt>모인 자막</dt>
+                  <dd>{snapshot?.subtitleCount ?? 0}문장</dd>
+                </div>
+                <div className="meta-row">
+                  <dt>글자 수</dt>
+                  <dd>{snapshot?.charCount ?? 0}자</dd>
+                </div>
+                <div className="meta-row">
+                  <dt>수집 방식</dt>
+                  <dd>{getCaptureModeSummary(snapshot)}</dd>
+                </div>
+                <div className="meta-row">
+                  <dt>페이지 구조</dt>
+                  <dd>{snapshot?.diagnostics.structureWarning || "-"}</dd>
+                </div>
+                <div className="meta-row">
+                  <dt>최근 저장</dt>
+                  <dd>
+                    {snapshot?.lastPersistedAt
+                      ? new Date(snapshot.lastPersistedAt).toLocaleString(
+                          "ko-KR",
+                        )
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>세그먼트 전환</dt>
+                  <dd>
+                    {snapshot?.diagnostics.segmentRollover
+                      ? snapshot.diagnostics.segmentRollover.inFlight
+                        ? "전환 중"
+                        : "대기"
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>롤오버 이벤트 버퍼</dt>
+                  <dd>
+                    {snapshot?.diagnostics.segmentRollover
+                      ? `${snapshot.diagnostics.segmentRollover.queueSize} / ${snapshot.diagnostics.segmentRollover.queueMax}`
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>롤오버 중 버린 이벤트(누적)</dt>
+                  <dd>
+                    {snapshot?.diagnostics.segmentRollover
+                      ? `${snapshot.diagnostics.segmentRollover.droppedTotal}건`
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>저장 가능 상태</dt>
+                  <dd>
+                    {snapshot?.diagnostics.persistabilityHint ||
+                      snapshot?.diagnostics.persistabilityState ||
+                      "-"}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            <section>
+              <div className="diagnostics-header">
+                <div>
+                  <h2>최근 저장 복구</h2>
+                  <p>브라우저가 갑자기 닫힌 뒤 자동으로 복구한 기록입니다.</p>
+                </div>
+              </div>
+              <dl className="meta-grid">
+                <div className="meta-row">
+                  <dt>마지막 확인</dt>
+                  <dd>
+                    {persistReplayDiagnostics.lastReplayAt
+                      ? new Date(
+                          persistReplayDiagnostics.lastReplayAt,
+                        ).toLocaleString("ko-KR")
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>복구된 기록</dt>
+                  <dd>{persistReplayDiagnostics.lastReplayReplayedCount}건</dd>
+                </div>
+                <div className="meta-row">
+                  <dt>정리된 이전 수집</dt>
+                  <dd>{persistReplayDiagnostics.lastCleanupClosedCount}건</dd>
+                </div>
+                <div className="meta-row">
+                  <dt>실패한 복구</dt>
+                  <dd>
+                    {persistReplayDiagnostics.lastReplayFailedCount +
+                      persistReplayDiagnostics.lastCleanupFailedCount}
+                    건
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>대기 중인 복구</dt>
+                  <dd>
+                    {queuedExitCount === null ? "-" : `${queuedExitCount}건`}
+                  </dd>
+                </div>
+                {visibleDeadLetterSessionIds.length > 0 && (
+                  <div className="meta-row">
+                    <dt>재시도 중단된 복구</dt>
+                    <dd>
+                      {visibleDeadLetterSessionIds.length}건 (
+                      {visibleDeadLetterSessionIds.slice(0, 3).join(", ")}
+                      {visibleDeadLetterSessionIds.length > 3 ? " 외" : ""})
+                    </dd>
+                  </div>
+                )}
+                <div className="meta-row">
+                  <dt>마지막 종료 전 저장</dt>
+                  <dd>
+                    {persistReplayDiagnostics.lastPageExitPersistAttemptAt
+                      ? new Date(
+                          persistReplayDiagnostics.lastPageExitPersistAttemptAt,
+                        ).toLocaleString("ko-KR")
+                      : "-"}
+                  </dd>
+                </div>
+                <div className="meta-row">
+                  <dt>종료 전 저장 내용</dt>
+                  <dd>
+                    {persistReplayDiagnostics.lastPageExitPersistSessionId ??
+                      "-"}{" "}
+                    / {persistReplayDiagnostics.lastPageExitPersistEntryCount}
+                  </dd>
+                </div>
+                {visibleDiagnosticsErrors.map((row) => (
+                  <div className="meta-row" key={row.label}>
+                    <dt>{row.label}</dt>
+                    <dd>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="retry-row">
+                <button
+                  type="button"
+                  onClick={handleReplayRetry}
+                  disabled={isRetryingReplay || queuedExitCount === 0}
+                >
+                  {isRetryingReplay ? "복구 재시도 중..." : "복구 다시 시도"}
+                </button>
+                {replayRetryMessage ? (
+                  <p className="retry-message">{replayRetryMessage}</p>
+                ) : null}
+              </div>
+            </section>
+
+            {requiresReload ? (
+              <div className="warning-box">
+                확장 설치 전부터 열려 있던 탭이면 새로고침이 필요할 수 있습니다.
+              </div>
+            ) : null}
+
+            <footer className="actions">
+              <button onClick={handleDiagnosticsRefresh}>다시 확인</button>
               <button
-                type="button"
-                onClick={handleReplayRetry}
-                disabled={isRetryingReplay || queuedExitCount === 0}
+                className="secondary"
+                onClick={() => handleViewChange("settings")}
               >
-                {isRetryingReplay ? "복구 재시도 중..." : "복구 다시 시도"}
+                설정으로
               </button>
-              {replayRetryMessage ? (
-                <p className="retry-message">{replayRetryMessage}</p>
-              ) : null}
-            </div>
+            </footer>
           </section>
-
-          {requiresReload ? (
-            <div className="warning-box">
-              확장 설치 전부터 열려 있던 탭이면 새로고침이 필요할 수 있습니다.
-            </div>
-          ) : null}
-
-          <footer className="actions">
-            <button onClick={handleDiagnosticsRefresh}>다시 확인</button>
-            <button
-              className="secondary"
-              onClick={() => handleViewChange("settings")}
-            >
-              설정으로
-            </button>
-          </footer>
-        </section>
-      )}
+        )}
+      </div>
     </main>
   );
 }

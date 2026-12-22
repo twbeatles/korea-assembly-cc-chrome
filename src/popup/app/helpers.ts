@@ -23,6 +23,6 @@ export function getCaptureModeBadge(snapshot: StatusSnapshot | null): string {
     case "fallback":
       return "실시간 자막";
     default:
-      return "준비 중";
+      return "자막 대기";
   }
 }

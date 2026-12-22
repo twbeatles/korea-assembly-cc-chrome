@@ -86,14 +86,14 @@ export function SessionListPanel(props: SessionListPanelProps) {
             {currentPageSessionsChecked ? "선택 해제" : "모두 선택"}
           </button>
           <button
-            className="secondary"
+            className="secondary danger"
             onClick={onDeleteChecked}
             disabled={actionButtonsDisabled || !checkedIds.length}
           >
             선택 삭제
           </button>
           <button
-            className="secondary"
+            className="secondary danger"
             onClick={onDeleteAll}
             disabled={actionButtonsDisabled || !totalSessionCount}
           >
@@ -137,7 +137,20 @@ export function SessionListPanel(props: SessionListPanelProps) {
                 }
                 aria-pressed={lineage.starred}
               >
-                {lineage.starred ? "★" : "☆"}
+                <svg
+                  viewBox="0 0 20 20"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="m10 2.6 2.3 4.7 5.2.75-3.75 3.65.9 5.15L10 14.4l-4.65 2.45.9-5.15L2.5 8.05l5.2-.75z"
+                    fill={lineage.starred ? "currentColor" : "none"}
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
               <button
                 className={`session-item ${selectedLineageId === lineage.lineageId ? "active" : ""}`}

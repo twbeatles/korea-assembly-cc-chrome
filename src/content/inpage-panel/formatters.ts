@@ -28,6 +28,7 @@ export function formatRowTime(value: string | null | number): string {
 export function formatElapsedTime(
   startedAt: string | null,
   status: CaptureStatus,
+  endedAt: string | null = null,
 ): string {
   if (!startedAt) {
     return "-";
@@ -36,7 +37,11 @@ export function formatElapsedTime(
   if (!Number.isFinite(startedMs)) {
     return "-";
   }
-  const elapsedMs = Math.max(Date.now() - startedMs, 0);
+  // 종료한 뒤에는 화면이 다시 그려져도 경과 시간이 늘지 않게 종료 시각에 고정한다.
+  const endedMs = endedAt ? new Date(endedAt).getTime() : Number.NaN;
+  const untilMs =
+    status !== "running" && Number.isFinite(endedMs) ? endedMs : Date.now();
+  const elapsedMs = Math.max(untilMs - startedMs, 0);
   const totalSeconds = Math.floor(elapsedMs / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -46,9 +51,6 @@ export function formatElapsedTime(
     hours > 0
       ? `${hours}:${pad(minutes)}:${pad(seconds)}`
       : `${pad(minutes)}:${pad(seconds)}`;
-  if (status === "stopped") {
-    return `${formatted} (멈춤)`;
-  }
   return formatted;
 }
 
@@ -59,6 +61,6 @@ export function formatCaptureMode(mode: CaptureMode): string {
     case "fallback":
       return "실시간 자막";
     default:
-      return "준비 중";
+      return "자막 대기";
   }
 }

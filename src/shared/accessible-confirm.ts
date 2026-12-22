@@ -26,6 +26,9 @@ function isTestEnvironment(): boolean {
 }
 
 const DIALOG_STYLE = `
+:host {
+  all: initial;
+}
 .assembly-confirm-overlay {
   position: fixed;
   inset: 0;
@@ -43,20 +46,22 @@ const DIALOG_STYLE = `
   background: #fff;
   box-shadow: 0 24px 64px rgba(15, 42, 74, 0.28);
   padding: 20px 22px 16px;
-  color: #122033;
-  font-family: inherit;
+  color: #10263c;
+  font-family: "Noto Sans KR", "Pretendard", "Malgun Gothic", sans-serif;
+  font-size: 14px;
+  word-break: keep-all;
   overscroll-behavior: contain;
 }
 .assembly-confirm-title {
   margin: 0 0 10px;
-  font-size: 1.1rem;
+  font-size: 16px;
 }
 .assembly-confirm-message {
   margin: 0 0 18px;
   white-space: pre-wrap;
   line-height: 1.5;
-  color: #334155;
-  font-size: 0.95rem;
+  color: #18344f;
+  font-size: 14px;
 }
 .assembly-confirm-actions {
   display: flex;
@@ -65,18 +70,50 @@ const DIALOG_STYLE = `
 }
 .assembly-confirm-actions button {
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 8px 14px;
   font: inherit;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
 }
+.assembly-confirm-actions button:focus-visible {
+  outline: 2px solid #2f7fd1;
+  outline-offset: 2px;
+}
 .assembly-confirm-actions .secondary {
-  background: #eef2f8;
-  color: #122033;
+  background: #dfe8f4;
+  color: #18344f;
+}
+.assembly-confirm-actions .secondary:hover {
+  background: #c6d4e6;
 }
 .assembly-confirm-actions .primary {
-  background: #1d4ed8;
+  background: #9b211b;
   color: #fff;
+}
+.assembly-confirm-actions .primary:hover {
+  background: #7e1712;
+}
+`;
+
+/** 확장 자체 페이지에서만 쓴다. 중계 페이지는 밝은 화면이라 라이트로 둔다. */
+const DIALOG_DARK_STYLE = `
+@media (prefers-color-scheme: dark) {
+  .assembly-confirm-dialog {
+    background: #152a42;
+    color: #e8eef5;
+  }
+  .assembly-confirm-message {
+    color: #cfdae6;
+  }
+  .assembly-confirm-actions .secondary {
+    background: #24405c;
+    color: #e8eef5;
+  }
+  .assembly-confirm-actions .secondary:hover {
+    background: #31536f;
+  }
 }
 `;
 
@@ -90,12 +127,18 @@ function showAccessibleConfirmDialog(
 
   return new Promise((resolve) => {
     const previousActive = document.activeElement as HTMLElement | null;
+    // 중계 페이지의 전역 CSS(h2, p, button 등)가 확인 창에 섞이지 않게 격리한다.
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "closed" });
     const overlay = document.createElement("div");
     overlay.className = "assembly-confirm-overlay";
     overlay.setAttribute("role", "presentation");
 
     const style = document.createElement("style");
-    style.textContent = DIALOG_STYLE;
+    style.textContent =
+      window.location.protocol === "chrome-extension:"
+        ? DIALOG_STYLE + DIALOG_DARK_STYLE
+        : DIALOG_STYLE;
 
     const dialog = document.createElement("div");
     dialog.className = "assembly-confirm-dialog";
@@ -129,12 +172,14 @@ function showAccessibleConfirmDialog(
 
     const cleanup = (result: boolean): void => {
       document.removeEventListener("keydown", onKeyDown, true);
-      overlay.remove();
+      host.remove();
       previousActive?.focus?.();
       resolve(result);
     };
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      // 확인 창이 떠 있는 동안 페이지 단축키가 반응하지 않게 한다.
+      event.stopPropagation();
       if (event.key === "Escape") {
         event.preventDefault();
         cleanup(false);
@@ -145,7 +190,7 @@ function showAccessibleConfirmDialog(
       }
       const focusable = [cancelButton, confirmButton];
       const currentIndex = focusable.indexOf(
-        document.activeElement as HTMLButtonElement,
+        root.activeElement as HTMLButtonElement,
       );
       if (event.shiftKey) {
         const next =
@@ -174,8 +219,9 @@ function showAccessibleConfirmDialog(
 
     actions.append(cancelButton, confirmButton);
     dialog.append(heading, body, actions);
-    overlay.append(style, dialog);
-    document.body.append(overlay);
+    overlay.append(dialog);
+    root.append(style, overlay);
+    document.body.append(host);
     document.addEventListener("keydown", onKeyDown, true);
     // 파괴적 확인이므로 초기 포커스는 안전 동작(취소)에 둔다.
     cancelButton.focus();

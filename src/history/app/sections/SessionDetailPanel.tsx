@@ -16,6 +16,7 @@ import {
   EXPORT_FORMATS,
   canReopenSourceUrl,
   formatDate,
+  formatEntryTime,
   getSessionSegmentLabel,
   resolveSpeakerLabel,
 } from "../helpers";
@@ -361,7 +362,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                 <div>
                   <strong>연속 캡처 전체 보기</strong>
                   <p className="lineage-caption">
-                    같은 캡처 lineage의 세그먼트{" "}
+                    길어서 나누어 저장한 세그먼트{" "}
                     {availableLineageSessions.length}개를 하나로 볼 수 있습니다.
                   </p>
                 </div>
@@ -426,7 +427,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
             onToggle={(event) => setMetadataOpen(event.currentTarget.open)}
           >
             <summary>
-              메모 · 분류 · 발언자 라벨
+              메모 · 분류 · 발언자 이름
               {hasUnsavedSessionDraft ? (
                 <span className="note-status dirty">저장되지 않음</span>
               ) : savedNote.trim() ? (
@@ -456,6 +457,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                   )
                 }
                 placeholder="이 기록에 대한 메모를 남겨두세요."
+                aria-label="세션 메모"
                 rows={4}
                 maxLength={SESSION_NOTE_MAX_LENGTH}
               />
@@ -504,6 +506,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                 value={categoryDraft}
                 onChange={(event) => setCategoryDraft(event.target.value)}
                 placeholder="카테고리"
+                aria-label="카테고리"
               />
               <input
                 className="search-input"
@@ -511,6 +514,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                 value={tagDraft}
                 onChange={(event) => setTagDraft(event.target.value)}
                 placeholder="태그를 쉼표로 구분해 입력"
+                aria-label="태그"
               />
               <div className="copy-row">
                 <input
@@ -520,7 +524,8 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                   onChange={(event) =>
                     setSpeakerPrimaryDraft(event.target.value)
                   }
-                  placeholder="발언자 A 라벨"
+                  placeholder="발언자 A 이름"
+                  aria-label="발언자 A 이름"
                 />
                 <input
                   className="search-input"
@@ -529,7 +534,8 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                   onChange={(event) =>
                     setSpeakerSecondaryDraft(event.target.value)
                   }
-                  placeholder="발언자 B 라벨"
+                  placeholder="발언자 B 이름"
+                  aria-label="발언자 B 이름"
                 />
                 <input
                   className="search-input"
@@ -538,7 +544,8 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                   onChange={(event) =>
                     setSpeakerUnknownDraft(event.target.value)
                   }
-                  placeholder="알 수 없음 라벨"
+                  placeholder="알 수 없음 표시 이름"
+                  aria-label="알 수 없음 표시 이름"
                 />
               </div>
               <div className="note-actions">
@@ -547,13 +554,13 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                     runBusyHistoryAction(
                       "save_metadata",
                       handleSaveSessionMetadata,
-                      "세션 메타데이터 저장에 실패했습니다.",
-                      "세션 메타데이터를 저장하고 있습니다.",
+                      "분류·발언자 저장에 실패했습니다.",
+                      "분류·발언자를 저장하고 있습니다.",
                     )
                   }
                   disabled={actionButtonsDisabled || !hasUnsavedSessionDraft}
                 >
-                  메타데이터 저장
+                  분류·발언자 저장
                 </button>
                 <button
                   className="secondary"
@@ -566,184 +573,203 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
             </div>
           </details>
 
-          <p className="section-heading">
-            내보내기{" "}
-            {showingLineageView ? "(연속 캡처 전체)" : "(현재 세그먼트)"}
-          </p>
-          <div className="export-group">
-            <div className="export-row">
-              {EXPORT_FORMATS.map((format) => (
+          <div className="output-groups">
+            <section>
+              <h3 className="section-heading">
+                내보내기{" "}
+                {showingLineageView ? "(연속 캡처 전체)" : "(현재 세그먼트)"}
+              </h3>
+              <div className="export-group">
+                <div className="export-row">
+                  {EXPORT_FORMATS.map((format) => (
+                    <button
+                      key={format}
+                      className={format === "txt" ? undefined : "secondary"}
+                      onClick={() =>
+                        runBusyHistoryAction(
+                          `export_${format}`,
+                          () => handleExport(format),
+                          `${getExportFormatLabel(format)} 저장을 시작하지 못했습니다.`,
+                          `${getExportFormatLabel(format)} 저장을 준비하고 있습니다.`,
+                        )
+                      }
+                      disabled={actionButtonsDisabled}
+                    >
+                      {getExportFormatLabel(format)}
+                    </button>
+                  ))}
+                </div>
+                <details className="detail-fold">
+                  <summary>시간 범위 · 선택 항목만 내보내기</summary>
+                  <div className="export-time-range">
+                    <label>
+                      시작 시각
+                      <input
+                        type="datetime-local"
+                        value={exportTimeFrom}
+                        onChange={(event) =>
+                          setExportTimeFrom(event.target.value)
+                        }
+                        disabled={actionButtonsDisabled}
+                        step={1}
+                      />
+                    </label>
+                    <label>
+                      종료 시각
+                      <input
+                        type="datetime-local"
+                        value={exportTimeTo}
+                        onChange={(event) =>
+                          setExportTimeTo(event.target.value)
+                        }
+                        disabled={actionButtonsDisabled}
+                        step={1}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setExportTimeFrom("");
+                        setExportTimeTo("");
+                      }}
+                      disabled={
+                        actionButtonsDisabled ||
+                        (!exportTimeFrom && !exportTimeTo)
+                      }
+                    >
+                      시간 범위 지우기
+                    </button>
+                  </div>
+                  <p className="settings-section-note">
+                    비워 두면 전체 구간을 내보냅니다. 위 내보내기 버튼과 선택
+                    항목 내보내기에 같은 시간 필터가 적용되며, 분할 저장에는
+                    적용되지 않습니다. 다른 회의를 열면 시간 범위가 비워집니다.
+                  </p>
+                  <div className="export-row partial-export-row">
+                    {EXPORT_FORMATS.map((format) => (
+                      <button
+                        key={`selected_${format}`}
+                        className="secondary"
+                        onClick={() =>
+                          runBusyHistoryAction(
+                            `export_selected_${format}`,
+                            () => handleExport(format, selectedEntries),
+                            `선택 ${format.toUpperCase()} 저장을 시작하지 못했습니다.`,
+                            `선택 ${format.toUpperCase()} 저장을 준비하고 있습니다.`,
+                          )
+                        }
+                        disabled={
+                          actionButtonsDisabled || !selectedEntries.length
+                        }
+                      >
+                        선택 {format.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+
+                {shouldOfferSplitExport ? (
+                  <div className="warning-box">
+                    이 연속 캡처는 예상 내보내기 크기가 커서 브라우저 다운로드
+                    제한에 걸릴 수 있습니다. 분할 저장을 사용하면 세그먼트별
+                    파일로 저장합니다.
+                  </div>
+                ) : null}
+
+                {showingLineageView ? (
+                  <div className="export-row partial-export-row">
+                    {EXPORT_FORMATS.map((format) => (
+                      <button
+                        key={`split_${format}`}
+                        className="secondary"
+                        onClick={() =>
+                          runBusyHistoryAction(
+                            `split_export_${format}`,
+                            () => handleSplitLineageExport(format),
+                            `분할 ${format.toUpperCase()} 저장을 시작하지 못했습니다.`,
+                            `분할 ${format.toUpperCase()} 저장을 준비하고 있습니다.`,
+                          )
+                        }
+                        disabled={actionButtonsDisabled || !hasLineageSegments}
+                      >
+                        분할 {format.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </section>
+            <section>
+              <h3 className="section-heading">
+                복사{" "}
+                {showingLineageView ? "(연속 캡처 전체)" : "(현재 세그먼트)"}
+              </h3>
+              <div className="copy-row">
                 <button
-                  key={format}
+                  className="secondary"
                   onClick={() =>
-                    runBusyHistoryAction(
-                      `export_${format}`,
-                      () => handleExport(format),
-                      `${getExportFormatLabel(format)} 저장을 시작하지 못했습니다.`,
-                      `${getExportFormatLabel(format)} 저장을 준비하고 있습니다.`,
+                    void handleCopy(
+                      buildCopyText(displaySession?.entries ?? [], {
+                        limit: recentCopyLineCount,
+                        includeSpeaker: txtExportSpeakerEnabled,
+                        session: displaySession,
+                      }),
+                      `${showingLineageView ? "연속 캡처 전체에서 " : ""}최근 ${recentCopyLineCount}줄을 복사했습니다.`,
                     )
                   }
-                  disabled={actionButtonsDisabled}
-                >
-                  {getExportFormatLabel(format)}
-                </button>
-              ))}
-            </div>
-            <details className="detail-fold">
-              <summary>시간 범위 · 선택 항목만 내보내기</summary>
-              <div className="export-time-range">
-                <label>
-                  시작 시각
-                  <input
-                    type="datetime-local"
-                    value={exportTimeFrom}
-                    onChange={(event) => setExportTimeFrom(event.target.value)}
-                    disabled={actionButtonsDisabled}
-                    step={1}
-                  />
-                </label>
-                <label>
-                  종료 시각
-                  <input
-                    type="datetime-local"
-                    value={exportTimeTo}
-                    onChange={(event) => setExportTimeTo(event.target.value)}
-                    disabled={actionButtonsDisabled}
-                    step={1}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() => {
-                    setExportTimeFrom("");
-                    setExportTimeTo("");
-                  }}
                   disabled={
-                    actionButtonsDisabled || (!exportTimeFrom && !exportTimeTo)
+                    actionButtonsDisabled ||
+                    !(displaySession?.entries.length ?? 0)
                   }
                 >
-                  시간 범위 지우기
+                  최근 {recentCopyLineCount}줄 복사
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    void handleCopy(
+                      buildCopyText(displaySession?.entries ?? [], {
+                        query: searchQuery,
+                        includeSpeaker: txtExportSpeakerEnabled,
+                        session: displaySession,
+                      }),
+                      "찾은 내용을 복사했습니다.",
+                    )
+                  }
+                  disabled={actionButtonsDisabled || !filteredEntries.length}
+                >
+                  찾은 내용 복사
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    void handleCopy(
+                      buildCopyText(displaySession?.entries ?? [], {
+                        includeSpeaker: txtExportSpeakerEnabled,
+                        session: displaySession,
+                      }),
+                      showingLineageView
+                        ? "연속 캡처 전체 내용을 복사했습니다."
+                        : "전체 내용을 복사했습니다.",
+                    )
+                  }
+                  disabled={
+                    actionButtonsDisabled ||
+                    !(displaySession?.entries.length ?? 0)
+                  }
+                >
+                  전체 내용 복사
                 </button>
               </div>
-              <p className="settings-section-note">
-                비워 두면 전체 구간을 내보냅니다. 위 내보내기 버튼과 선택 항목
-                내보내기에 같은 시간 필터가 적용되며, 분할 저장에는 적용되지
-                않습니다. 다른 회의를 열면 시간 범위가 비워집니다.
-              </p>
-              <div className="export-row partial-export-row">
-                {EXPORT_FORMATS.map((format) => (
-                  <button
-                    key={`selected_${format}`}
-                    className="secondary"
-                    onClick={() =>
-                      runBusyHistoryAction(
-                        `export_selected_${format}`,
-                        () => handleExport(format, selectedEntries),
-                        `선택 ${format.toUpperCase()} 저장을 시작하지 못했습니다.`,
-                        `선택 ${format.toUpperCase()} 저장을 준비하고 있습니다.`,
-                      )
-                    }
-                    disabled={actionButtonsDisabled || !selectedEntries.length}
-                  >
-                    선택 {format.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            </details>
-
-            {shouldOfferSplitExport ? (
-              <div className="warning-box">
-                이 연속 캡처는 예상 내보내기 크기가 커서 브라우저 다운로드
-                제한에 걸릴 수 있습니다. 분할 저장을 사용하면 세그먼트별 파일로
-                저장합니다.
-              </div>
-            ) : null}
-
-            {showingLineageView ? (
-              <div className="export-row partial-export-row">
-                {EXPORT_FORMATS.map((format) => (
-                  <button
-                    key={`split_${format}`}
-                    className="secondary"
-                    onClick={() =>
-                      runBusyHistoryAction(
-                        `split_export_${format}`,
-                        () => handleSplitLineageExport(format),
-                        `분할 ${format.toUpperCase()} 저장을 시작하지 못했습니다.`,
-                        `분할 ${format.toUpperCase()} 저장을 준비하고 있습니다.`,
-                      )
-                    }
-                    disabled={actionButtonsDisabled || !hasLineageSegments}
-                  >
-                    분할 {format.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          <p className="section-heading">
-            복사 {showingLineageView ? "(연속 캡처 전체)" : "(현재 세그먼트)"}
-          </p>
-          <div className="copy-row">
-            <button
-              onClick={() =>
-                void handleCopy(
-                  buildCopyText(displaySession?.entries ?? [], {
-                    limit: recentCopyLineCount,
-                    includeSpeaker: txtExportSpeakerEnabled,
-                    session: displaySession,
-                  }),
-                  `${showingLineageView ? "연속 캡처 전체에서 " : ""}최근 ${recentCopyLineCount}줄을 복사했습니다.`,
-                )
-              }
-              disabled={
-                actionButtonsDisabled || !(displaySession?.entries.length ?? 0)
-              }
-            >
-              최근 {recentCopyLineCount}줄 복사
-            </button>
-            <button
-              onClick={() =>
-                void handleCopy(
-                  buildCopyText(displaySession?.entries ?? [], {
-                    query: searchQuery,
-                    includeSpeaker: txtExportSpeakerEnabled,
-                    session: displaySession,
-                  }),
-                  "찾은 내용을 복사했습니다.",
-                )
-              }
-              disabled={actionButtonsDisabled || !filteredEntries.length}
-            >
-              찾은 내용 복사
-            </button>
-            <button
-              className="secondary"
-              onClick={() =>
-                void handleCopy(
-                  buildCopyText(displaySession?.entries ?? [], {
-                    includeSpeaker: txtExportSpeakerEnabled,
-                    session: displaySession,
-                  }),
-                  showingLineageView
-                    ? "연속 캡처 전체 내용을 복사했습니다."
-                    : "전체 내용을 복사했습니다.",
-                )
-              }
-              disabled={
-                actionButtonsDisabled || !(displaySession?.entries.length ?? 0)
-              }
-            >
-              전체 내용 복사
-            </button>
+            </section>
           </div>
 
           <div className="search-row">
             <input
               className="search-input"
               type="search"
+              aria-label="이 기록 안에서 찾기"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={
@@ -771,28 +797,6 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
               </button>
               <button
                 className="secondary"
-                onClick={() => setCheckedEntryIds([])}
-                disabled={actionButtonsDisabled || !checkedEntryIds.length}
-              >
-                전체 선택 해제
-              </button>
-              <button
-                onClick={() =>
-                  void handleCopy(
-                    buildCopyText(displaySession?.entries ?? [], {
-                      selectedIds: checkedEntryIds,
-                      includeSpeaker: txtExportSpeakerEnabled,
-                      session: displaySession,
-                    }),
-                    `${showingLineageView ? "연속 캡처 전체에서 " : ""}선택한 ${selectedEntries.length}줄을 복사했습니다.`,
-                  )
-                }
-                disabled={actionButtonsDisabled || !selectedEntries.length}
-              >
-                선택한 항목 복사
-              </button>
-              <button
-                className="secondary"
                 onClick={() =>
                   setCheckedEntryIds(
                     filteredEntries
@@ -807,75 +811,102 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
               >
                 중요 항목 선택
               </button>
-              <button
-                className="secondary"
-                onClick={() =>
-                  runBusyHistoryAction(
-                    "merge_entries",
-                    handleMergeSelectedEntries,
-                    "자막 병합에 실패했습니다.",
-                    "선택한 자막을 병합하고 있습니다.",
-                  )
-                }
-                disabled={
-                  actionButtonsDisabled ||
-                  captureInProgress ||
-                  selectedEntries.length < 2
-                }
-                title={
-                  captureInProgress
-                    ? "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요."
-                    : undefined
-                }
-              >
-                선택 병합
-              </button>
-              <button
-                className="secondary"
-                onClick={() =>
-                  runBusyHistoryAction(
-                    "split_entry",
-                    () => Promise.resolve(handleSplitSelectedEntry()),
-                    "자막 분할에 실패했습니다.",
-                    "선택한 자막을 분할하고 있습니다.",
-                  )
-                }
-                disabled={
-                  actionButtonsDisabled ||
-                  captureInProgress ||
-                  selectedEntries.length !== 1
-                }
-                title={
-                  captureInProgress
-                    ? "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요."
-                    : undefined
-                }
-              >
-                선택 분할
-              </button>
-              <button
-                className="secondary"
-                onClick={() =>
-                  runBusyHistoryAction(
-                    "delete_entries",
-                    handleDeleteSelectedEntries,
-                    "선택 항목 삭제에 실패했습니다.",
-                    "선택한 자막을 삭제하고 있습니다.",
-                  )
-                }
-                disabled={
-                  actionButtonsDisabled ||
-                  captureInProgress ||
-                  !selectedEntries.length
-                }
-                title={
-                  captureInProgress
-                    ? "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요."
-                    : undefined
-                }
-              >
-                선택 삭제
-              </button>
+              {checkedEntryIds.length ? (
+                <>
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      void handleCopy(
+                        buildCopyText(displaySession?.entries ?? [], {
+                          selectedIds: checkedEntryIds,
+                          includeSpeaker: txtExportSpeakerEnabled,
+                          session: displaySession,
+                        }),
+                        `${showingLineageView ? "연속 캡처 전체에서 " : ""}선택한 ${selectedEntries.length}줄을 복사했습니다.`,
+                      )
+                    }
+                    disabled={actionButtonsDisabled || !selectedEntries.length}
+                  >
+                    선택한 항목 복사
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      runBusyHistoryAction(
+                        "merge_entries",
+                        handleMergeSelectedEntries,
+                        "자막 병합에 실패했습니다.",
+                        "선택한 자막을 병합하고 있습니다.",
+                      )
+                    }
+                    disabled={
+                      actionButtonsDisabled ||
+                      captureInProgress ||
+                      selectedEntries.length < 2
+                    }
+                    title={
+                      captureInProgress
+                        ? "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요."
+                        : undefined
+                    }
+                  >
+                    선택 병합
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      runBusyHistoryAction(
+                        "split_entry",
+                        () => Promise.resolve(handleSplitSelectedEntry()),
+                        "자막 분할에 실패했습니다.",
+                        "선택한 자막을 분할하고 있습니다.",
+                      )
+                    }
+                    disabled={
+                      actionButtonsDisabled ||
+                      captureInProgress ||
+                      selectedEntries.length !== 1
+                    }
+                    title={
+                      captureInProgress
+                        ? "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요."
+                        : undefined
+                    }
+                  >
+                    선택 분할
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      runBusyHistoryAction(
+                        "delete_entries",
+                        handleDeleteSelectedEntries,
+                        "선택 항목 삭제에 실패했습니다.",
+                        "선택한 자막을 삭제하고 있습니다.",
+                      )
+                    }
+                    disabled={
+                      actionButtonsDisabled ||
+                      captureInProgress ||
+                      !selectedEntries.length
+                    }
+                    title={
+                      captureInProgress
+                        ? "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요."
+                        : undefined
+                    }
+                  >
+                    선택 삭제
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() => setCheckedEntryIds([])}
+                    disabled={actionButtonsDisabled || !checkedEntryIds.length}
+                  >
+                    전체 선택 해제
+                  </button>
+                </>
+              ) : null}
             </div>
             {captureInProgress ? (
               <small>
@@ -922,20 +953,27 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                         : undefined
                     }
                   >
-                    <time>
+                    <time
+                      dateTime={entry.startTime}
+                      title={formatDate(entry.startTime)}
+                    >
                       {panelSpeakerHighlightEnabled ? (
                         <span className="speaker-badge" aria-hidden="true">
                           {formatSpeakerBadge(entry.speakerChannel)}
                         </span>
                       ) : null}
-                      {formatDate(entry.startTime)} ·{" "}
-                      {resolveSpeakerLabel(selectedSession, entry)}
+                      {formatEntryTime(
+                        entry.startTime,
+                        displaySession?.startedAt ?? selectedSession.startedAt,
+                      )}{" "}
+                      · {resolveSpeakerLabel(selectedSession, entry)}
                       {entry.highlighted ? " · 중요" : ""}
                     </time>
                     {editingEntryId === entry.id ? (
                       <>
                         <textarea
                           className="note-input"
+                          aria-label="자막 내용"
                           value={editingEntryText}
                           onChange={(event) =>
                             setEditingEntryText(event.target.value)
@@ -950,7 +988,8 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                             onChange={(event) =>
                               setEditingEntrySpeakerLabel(event.target.value)
                             }
-                            placeholder="entry 발언자 라벨"
+                            placeholder="이 자막의 발언자 이름"
+                            aria-label="이 자막의 발언자 이름"
                           />
                           <input
                             className="search-input"
@@ -960,6 +999,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                               setEditingEntryLabels(event.target.value)
                             }
                             placeholder="라벨을 쉼표로 구분"
+                            aria-label="자막 라벨"
                           />
                         </div>
                         <textarea
@@ -969,7 +1009,8 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                             setEditingEntryNote(event.target.value)
                           }
                           rows={2}
-                          placeholder="entry 메모"
+                          placeholder="이 자막의 메모"
+                          aria-label="이 자막의 메모"
                         />
                         <div className="note-actions">
                           <button
@@ -1008,6 +1049,7 @@ export function SessionDetailPanel(props: SessionDetailPanelProps) {
                           }
                           rows={4}
                           placeholder="각 줄이 새 자막 항목이 됩니다."
+                          aria-label="분할할 자막"
                         />
                         <div className="note-actions">
                           <button

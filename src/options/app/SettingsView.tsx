@@ -4,10 +4,7 @@ import type {
   ExtensionSettings,
   SegmentPreset,
 } from "../../storage/types";
-import {
-  ADVANCED_NUMBER_FIELDS,
-  BASIC_NUMBER_FIELDS,
-} from "../settings-fields";
+import { ADVANCED_NUMBER_FIELDS } from "../settings-fields";
 import { SettingInputCard } from "./SettingInputCard";
 import { SettingToggleCard } from "./SettingToggleCard";
 import { SettingsSection } from "./SettingsSection";
@@ -34,6 +31,9 @@ export function SettingsView(props: {
   hasFieldErrors: boolean;
   isDirty: boolean;
   isSaving: boolean;
+  /** 마지막 저장·추가 결과. 없으면 변경 여부만 표시한다. */
+  resultMessage: string;
+  resultIsError: boolean;
   updateField: <K extends keyof ExtensionSettings>(
     key: K,
     value: ExtensionSettings[K],
@@ -65,6 +65,8 @@ export function SettingsView(props: {
     hasFieldErrors,
     isDirty,
     isSaving,
+    resultMessage,
+    resultIsError,
     updateField,
     handleNumberDraftChange,
     handleNumberDraftBlur,
@@ -84,6 +86,7 @@ export function SettingsView(props: {
   const autoScrollCopy = getToggleCopy("autoScroll");
   const unconfirmedCopy = getToggleCopy("filterUnconfirmedEnabled");
   const speakerPanelCopy = getToggleCopy("panelSpeakerHighlightEnabled");
+  const narrowCopy = getToggleCopy("panelNarrowEnabled");
   const exportTimeCopy = getToggleCopy("txtExportTimestampsEnabled");
   const exportSpeakerCopy = getToggleCopy("txtExportSpeakerEnabled");
   const exportNotesCopy = getToggleCopy("txtExportEntryNotesEnabled");
@@ -141,6 +144,21 @@ export function SettingsView(props: {
     );
   };
 
+  let statusText = "모든 변경사항이 저장되었습니다.";
+  let statusTone: "" | "pending" | "error" = "";
+  if (isSaving) {
+    statusText = "설정을 저장하고 있습니다.";
+  } else if (resultMessage) {
+    statusText = resultMessage;
+    statusTone = resultIsError ? "error" : "";
+  } else if (hasFieldErrors) {
+    statusText = "잘못된 입력을 먼저 고쳐주세요.";
+    statusTone = "error";
+  } else if (isDirty) {
+    statusText = "저장하지 않은 변경사항이 있습니다.";
+    statusTone = "pending";
+  }
+
   return (
     <>
       <div className="settings-stack">
@@ -160,6 +178,7 @@ export function SettingsView(props: {
               updateField("runningAutoSaveEnabled", checked)
             }
           />
+          {renderNumberField("runningAutoSaveDebounceMs")}
           <SettingToggleCard
             title={autoScrollCopy.title}
             description={autoScrollCopy.description}
@@ -189,8 +208,15 @@ export function SettingsView(props: {
             }
             fullWidth
           />
+          <SettingToggleCard
+            title={narrowCopy.title}
+            description={narrowCopy.description}
+            checked={Boolean(settings.panelNarrowEnabled)}
+            onChange={(checked) => updateField("panelNarrowEnabled", checked)}
+            fullWidth
+          />
           <p className="settings-section-note full-width">
-            중계 페이지 패널의 「발언자 보기」와 같은 설정입니다.
+            두 설정은 중계 페이지 패널에서도 바꿀 수 있습니다.
           </p>
         </SettingsSection>
 
@@ -198,7 +224,7 @@ export function SettingsView(props: {
           title="복사 · 파일 이름"
           lead="복사 버튼과 저장 파일 이름"
         >
-          {BASIC_NUMBER_FIELDS.map((field) => renderNumberField(field))}
+          {renderNumberField("recentCopyLineCount")}
           <SettingInputCard
             title={getFieldLabel("filenamePattern")}
             description={getFieldDescription("filenamePattern")}
@@ -260,7 +286,7 @@ export function SettingsView(props: {
           />
           <p className="settings-section-note full-width">
             기록 백업(JSON)에는 발언자 정보가 복원용으로 항상 들어갑니다. 중계
-            페이지 패널의 「내보내기·복사」 토글과 같은 설정입니다.
+            페이지 패널의 「저장·복사에 발언자 포함」과 같은 설정입니다.
           </p>
         </SettingsSection>
 
@@ -288,7 +314,7 @@ export function SettingsView(props: {
                 checked={settings.debugLogging}
                 onChange={(checked) => updateField("debugLogging", checked)}
               />
-              <div className="setting-card input-card full-width">
+              <div className="setting-card choice-card">
                 <div>
                   <strong>긴 회의 나누기</strong>
                   <span>회의가 길면 파일을 나누어 저장합니다.</span>
@@ -299,20 +325,16 @@ export function SettingsView(props: {
                   aria-label="긴 회의 나누기"
                 >
                   {SEGMENT_PRESET_OPTIONS.map((preset) => (
-                    <button
-                      type="button"
-                      key={preset.value}
-                      className={
-                        settings.segmentPreset === preset.value
-                          ? "preset-option active"
-                          : "preset-option"
-                      }
-                      onClick={() => handleSegmentPresetChange(preset.value)}
-                      aria-pressed={settings.segmentPreset === preset.value}
-                    >
+                    <label key={preset.value} className="preset-option">
+                      <input
+                        type="radio"
+                        name="segment-preset"
+                        checked={settings.segmentPreset === preset.value}
+                        onChange={() => handleSegmentPresetChange(preset.value)}
+                      />
                       <strong>{preset.label}</strong>
                       <span>{preset.description}</span>
-                    </button>
+                    </label>
                   ))}
                 </div>
               </div>
@@ -328,158 +350,176 @@ export function SettingsView(props: {
           title="자주 쓰는 회의 프리셋"
           lead="자주 보는 회의를 저장해 두면 팝업에서 바로 열 수 있습니다"
         >
-          <div className="note-card full-width">
-            {presets.length ? (
-              <div className="preset-list">
-                {presets.map((preset) => (
-                  <fieldset className="preset-edit-row" key={preset.id}>
-                    <legend>{preset.name || "새 프리셋"}</legend>
-                    <div className="preset-fields">
-                      <label>
-                        <span>이름</span>
-                        <input
-                          type="text"
-                          value={preset.name}
-                          onChange={(event) =>
-                            handleUpdatePreset(
-                              preset.id,
-                              "name",
-                              event.target.value,
-                            )
-                          }
-                          aria-label="프리셋 이름"
-                        />
-                      </label>
-                      <label>
-                        <span>중계 주소</span>
-                        <input
-                          type="url"
-                          value={preset.url}
-                          onChange={(event) =>
-                            handleUpdatePreset(
-                              preset.id,
-                              "url",
-                              event.target.value,
-                            )
-                          }
-                          aria-label="프리셋 URL"
-                        />
-                      </label>
-                      <label>
-                        <span>위원회명</span>
-                        <input
-                          type="text"
-                          value={preset.committeeName}
-                          onChange={(event) =>
-                            handleUpdatePreset(
-                              preset.id,
-                              "committeeName",
-                              event.target.value,
-                            )
-                          }
-                          aria-label="프리셋 위원회명"
-                        />
-                      </label>
-                    </div>
-                    <div className="preset-actions">
-                      <label className="preset-mini-toggle">
-                        <input
-                          type="checkbox"
-                          checked={preset.autoStartEnabled}
-                          onChange={(event) =>
-                            handleUpdatePreset(
-                              preset.id,
-                              "autoStartEnabled",
-                              event.target.checked,
-                            )
-                          }
-                        />
-                        자동 시작
-                      </label>
-                      <label className="preset-mini-toggle">
-                        <input
-                          type="checkbox"
-                          checked={preset.noiseFilterEnabled}
-                          onChange={(event) =>
-                            handleUpdatePreset(
-                              preset.id,
-                              "noiseFilterEnabled",
-                              event.target.checked,
-                            )
-                          }
-                        />
-                        잡음 줄 제외
-                      </label>
-                      <button
-                        className="secondary preset-delete"
-                        type="button"
-                        onClick={() => handleRemovePreset(preset.id)}
-                      >
-                        삭제
-                      </button>
-                    </div>
-                  </fieldset>
-                ))}
-              </div>
-            ) : (
-              <div className="warning-box">저장된 프리셋이 없습니다.</div>
-            )}
-            <div className="advanced-grid preset-draft-grid">
-              <input
-                type="text"
-                value={presetDraft.name}
-                onChange={(event) =>
-                  handlePresetDraftChange("name", event.target.value)
-                }
-                placeholder="프리셋 이름"
-              />
-              <input
-                type="url"
-                value={presetDraft.url}
-                onChange={(event) =>
-                  handlePresetDraftChange("url", event.target.value)
-                }
-                placeholder="https://assembly.webcast.go.kr/main/player..."
-              />
-              <input
-                type="text"
-                value={presetDraft.committeeName}
-                onChange={(event) =>
-                  handlePresetDraftChange("committeeName", event.target.value)
-                }
-                placeholder="위원회명"
-              />
-              <SettingToggleCard
-                title="자동 시작"
-                description="이 페이지를 열 때 바로 자막 수집을 시작합니다."
-                checked={presetDraft.autoStartEnabled}
-                onChange={(checked) =>
-                  handlePresetDraftChange("autoStartEnabled", checked)
-                }
-              />
-              <SettingToggleCard
-                title="잡음 줄 제외"
-                description="이 페이지에서 숫자·기호·안내 문구를 자동으로 뺍니다."
-                checked={presetDraft.noiseFilterEnabled}
-                onChange={(checked) =>
-                  handlePresetDraftChange("noiseFilterEnabled", checked)
-                }
-              />
+          {presets.length ? (
+            presets.map((preset) => (
+              <fieldset className="preset-edit-row" key={preset.id}>
+                <legend>{preset.name || "새 프리셋"}</legend>
+                <div className="preset-fields">
+                  <label>
+                    <span>이름</span>
+                    <input
+                      type="text"
+                      value={preset.name}
+                      onChange={(event) =>
+                        handleUpdatePreset(
+                          preset.id,
+                          "name",
+                          event.target.value,
+                        )
+                      }
+                      aria-label="프리셋 이름"
+                    />
+                  </label>
+                  <label>
+                    <span>중계 주소</span>
+                    <input
+                      type="url"
+                      value={preset.url}
+                      onChange={(event) =>
+                        handleUpdatePreset(preset.id, "url", event.target.value)
+                      }
+                      aria-label="프리셋 URL"
+                    />
+                  </label>
+                  <label>
+                    <span>위원회명</span>
+                    <input
+                      type="text"
+                      value={preset.committeeName}
+                      onChange={(event) =>
+                        handleUpdatePreset(
+                          preset.id,
+                          "committeeName",
+                          event.target.value,
+                        )
+                      }
+                      aria-label="프리셋 위원회명"
+                    />
+                  </label>
+                </div>
+                <div className="preset-actions">
+                  <label className="preset-mini-toggle">
+                    <input
+                      type="checkbox"
+                      checked={preset.autoStartEnabled}
+                      onChange={(event) =>
+                        handleUpdatePreset(
+                          preset.id,
+                          "autoStartEnabled",
+                          event.target.checked,
+                        )
+                      }
+                    />
+                    자동 시작
+                  </label>
+                  <label className="preset-mini-toggle">
+                    <input
+                      type="checkbox"
+                      checked={preset.noiseFilterEnabled}
+                      onChange={(event) =>
+                        handleUpdatePreset(
+                          preset.id,
+                          "noiseFilterEnabled",
+                          event.target.checked,
+                        )
+                      }
+                    />
+                    잡음 줄 제외
+                  </label>
+                  <button
+                    className="secondary preset-delete"
+                    type="button"
+                    onClick={() => handleRemovePreset(preset.id)}
+                  >
+                    삭제
+                  </button>
+                </div>
+              </fieldset>
+            ))
+          ) : (
+            <p className="settings-section-note">
+              저장된 프리셋이 없습니다. 아래에서 추가하세요.
+            </p>
+          )}
+          <fieldset className="preset-edit-row">
+            <legend>새 프리셋</legend>
+            <div className="preset-fields">
+              <label>
+                <span>이름</span>
+                <input
+                  type="text"
+                  value={presetDraft.name}
+                  onChange={(event) =>
+                    handlePresetDraftChange("name", event.target.value)
+                  }
+                  placeholder="프리셋 이름"
+                />
+              </label>
+              <label>
+                <span>중계 주소</span>
+                <input
+                  type="url"
+                  value={presetDraft.url}
+                  onChange={(event) =>
+                    handlePresetDraftChange("url", event.target.value)
+                  }
+                  placeholder="https://assembly.webcast.go.kr/main/player..."
+                />
+              </label>
+              <label>
+                <span>위원회명</span>
+                <input
+                  type="text"
+                  value={presetDraft.committeeName}
+                  onChange={(event) =>
+                    handlePresetDraftChange("committeeName", event.target.value)
+                  }
+                  placeholder="위원회명"
+                />
+              </label>
+            </div>
+            <div className="preset-actions">
+              <label className="preset-mini-toggle">
+                <input
+                  type="checkbox"
+                  checked={presetDraft.autoStartEnabled}
+                  onChange={(event) =>
+                    handlePresetDraftChange(
+                      "autoStartEnabled",
+                      event.target.checked,
+                    )
+                  }
+                />
+                자동 시작
+              </label>
+              <label className="preset-mini-toggle">
+                <input
+                  type="checkbox"
+                  checked={presetDraft.noiseFilterEnabled}
+                  onChange={(event) =>
+                    handlePresetDraftChange(
+                      "noiseFilterEnabled",
+                      event.target.checked,
+                    )
+                  }
+                />
+                잡음 줄 제외
+              </label>
               <button type="button" onClick={handleAddPreset}>
                 프리셋 추가
               </button>
             </div>
-          </div>
+          </fieldset>
         </SettingsSection>
       </div>
 
       <footer className="actions settings-actions">
-        <p className="settings-save-status" role="status" aria-live="polite">
-          {isSaving
-            ? "설정을 저장하고 있습니다."
-            : isDirty
-              ? "저장하지 않은 변경사항이 있습니다."
-              : "모든 변경사항이 저장되었습니다."}
+        <p
+          className={`settings-save-status${statusTone ? ` ${statusTone}` : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          {statusText}
         </p>
         <button
           type="button"

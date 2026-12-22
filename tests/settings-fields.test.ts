@@ -18,6 +18,7 @@ describe("options settings field registry", () => {
       "recentDuplicateMinLength",
       "filenamePattern",
       "panelSpeakerHighlightEnabled",
+      "panelNarrowEnabled",
       "txtExportTimestampsEnabled",
       "txtExportSpeakerEnabled",
       "txtExportEntryNotesEnabled",

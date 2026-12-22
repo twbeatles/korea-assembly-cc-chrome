@@ -1298,7 +1298,10 @@ describe("history app", () => {
     );
 
     render(<App />);
-    fireEvent.click(await screen.findByLabelText("첫번째 항목 선택"));
+    const firstCheckbox = await screen.findByLabelText("첫번째 항목 선택");
+    // 고른 항목이 없으면 선택 전용 버튼을 보이지 않는다.
+    expect(screen.queryByRole("button", { name: "선택 병합" })).toBeNull();
+    fireEvent.click(firstCheckbox);
     fireEvent.click(screen.getByLabelText("두번째 항목 선택"));
 
     expect(
@@ -1380,13 +1383,13 @@ describe("history app", () => {
     fireEvent.change(screen.getByDisplayValue("테스트 자막"), {
       target: { value: "수정된 자막" },
     });
-    fireEvent.change(screen.getByPlaceholderText("entry 발언자 라벨"), {
+    fireEvent.change(screen.getByPlaceholderText("이 자막의 발언자 이름"), {
       target: { value: "위원장" },
     });
     fireEvent.change(screen.getByPlaceholderText("라벨을 쉼표로 구분"), {
       target: { value: "핵심, 검토" },
     });
-    fireEvent.change(screen.getByPlaceholderText("entry 메모"), {
+    fireEvent.change(screen.getByPlaceholderText("이 자막의 메모"), {
       target: { value: "후속 확인" },
     });
     fireEvent.click(screen.getByRole("button", { name: "수정 저장" }));

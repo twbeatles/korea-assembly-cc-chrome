@@ -69,6 +69,7 @@ export type SettingsToggleKey =
   | "autoStartEnabled"
   | "filterUnconfirmedEnabled"
   | "panelSpeakerHighlightEnabled"
+  | "panelNarrowEnabled"
   | "txtExportTimestampsEnabled"
   | "txtExportSpeakerEnabled"
   | "txtExportEntryNotesEnabled"
@@ -110,6 +111,12 @@ export function getToggleCopy(field: SettingsToggleKey): {
         title: "발언자 색으로 구분 표시",
         description:
           "패널·기록에서 화자별 색 띠와 A/B 표시. 중계 페이지 패널에서도 켤 수 있습니다.",
+      };
+    case "panelNarrowEnabled":
+      return {
+        title: "패널 좁게 보기",
+        description:
+          "중계 페이지 패널을 400px 대신 320px 폭으로 보여 영상을 덜 가립니다.",
       };
     case "txtExportTimestampsEnabled":
       return {

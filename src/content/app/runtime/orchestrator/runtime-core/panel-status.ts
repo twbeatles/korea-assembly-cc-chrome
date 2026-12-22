@@ -199,6 +199,7 @@ export function updateInPagePanel(ctx: RuntimeCoreContext): void {
       recentCopyLineCount: ctx.settings.recentCopyLineCount,
       showSpeakerHighlight: ctx.settings.panelSpeakerHighlightEnabled,
       exportSpeakerEnabled: ctx.settings.txtExportSpeakerEnabled,
+      narrow: ctx.settings.panelNarrowEnabled,
       livePreviewText: getLivePreviewTextForDisplay(ctx),
       liveRows: getPanelLiveRows(ctx),
       canClearSession: canClearCurrentSession(ctx, showNotice),

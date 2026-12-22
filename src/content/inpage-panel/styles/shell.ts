@@ -14,9 +14,17 @@ export const shellStyle = `  .panel {
     box-shadow: var(--shadow-panel);
   }
 
+  /* 1366px 안팎의 화면에서 영상을 덜 가리는 폭. */
+  .narrow .panel {
+    width: min(320px, calc(100vw - 24px));
+  }
+
   .collapsed-tab {
     writing-mode: vertical-rl;
     text-orientation: mixed;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
     min-height: 96px;
     border: 0;
     border-radius: 10px 0 0 10px;
@@ -39,7 +47,31 @@ export const shellStyle = `  .panel {
   }
 
   .collapsed .collapsed-tab {
-    display: block;
+    display: inline-flex;
+  }
+
+  .collapsed {
+    display: flex;
+  }
+
+  .collapsed-tab-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #9fb4cc;
+  }
+
+  .collapsed-tab[data-status="running"] .collapsed-tab-dot {
+    background: #6fdc8c;
+  }
+
+  .collapsed-tab[data-status="stopped"] .collapsed-tab-dot {
+    background: #ffc46b;
+  }
+
+  .collapsed-tab[data-status="error"] .collapsed-tab-dot {
+    background: #ff9d97;
   }
 
   .header,
@@ -76,7 +108,10 @@ export const shellStyle = `  .panel {
     overscroll-behavior: contain;
   }
 
+  /* 회의명이 길어도 상태와 접기 버튼은 줄바꿈하지 않는다. */
   .header-actions {
+    flex: none;
     flex-wrap: nowrap;
+    white-space: nowrap;
   }
 `;
