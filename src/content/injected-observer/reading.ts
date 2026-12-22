@@ -6,14 +6,21 @@ import {
 } from "../subtitle-rows";
 import { CONTAINER_PRIORITY, DEFAULT_SELECTORS } from "./constants";
 import { compactText, queryAll, queryOne, readContainerText } from "./dom";
+import {
+  isUnconfirmedFallbackAllowed,
+  type UnconfirmedFallbackAllowance,
+} from "../unconfirmed-fallback";
 import type { SubtitleReadResult } from "./types";
 
 /** 셀렉터 우선순위 자막 읽기 (단일 책임: 텍스트/행 추출). */
 export function shouldBlockContainerFallbackForUnconfirmed(
   filterUnconfirmedEnabled: boolean,
-  allowUnconfirmedContainerFallback: boolean,
+  unconfirmedFallbackAllowance: UnconfirmedFallbackAllowance,
+  pendingRowCount: number,
 ): boolean {
-  if (allowUnconfirmedContainerFallback) {
+  if (
+    isUnconfirmedFallbackAllowed(unconfirmedFallbackAllowance, pendingRowCount)
+  ) {
     return false;
   }
 
@@ -78,7 +85,7 @@ export function readSubtitleText(
   selectors: string[],
   preferredSelector = "",
   filterUnconfirmedEnabled = true,
-  allowUnconfirmedContainerFallback = false,
+  unconfirmedFallbackAllowance: UnconfirmedFallbackAllowance = "none",
 ): SubtitleReadResult {
   const candidates = uniqueSelectors([preferredSelector, ...selectors]);
   // The observed container is not necessarily the best text source. Prefer
@@ -87,13 +94,14 @@ export function readSubtitleText(
     ...candidates.filter((selector) => selector.includes(".smi_word")),
     ...candidates.filter((selector) => !selector.includes(".smi_word")),
   ];
-  const blockContainerFallback = shouldBlockContainerFallbackForUnconfirmed(
-    filterUnconfirmedEnabled,
-    allowUnconfirmedContainerFallback,
-  );
   const filteredUnconfirmedCount = filterUnconfirmedEnabled
     ? countFilteredUnconfirmedSubtitleRows(document, "#viewSubtit .smi_word")
     : 0;
+  const blockContainerFallback = shouldBlockContainerFallbackForUnconfirmed(
+    filterUnconfirmedEnabled,
+    unconfirmedFallbackAllowance,
+    filteredUnconfirmedCount,
+  );
 
   for (const selector of orderedSelectors) {
     if (selector.includes(".smi_word")) {

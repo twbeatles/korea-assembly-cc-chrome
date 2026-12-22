@@ -321,6 +321,7 @@ node scripts/package-release.mjs --version 1.1.0 --overwrite  # 지정 버전으
 ### 1.0.20 (2026-12-22)
 
 - UI/UX 전면 정리, `패널 좁게 보기` 설정 추가, 기록 화면 선택 도구를 항목 선택 시에만 표시, 스토어·README 화면 이미지 교체. 패키지 정보와 검증은 [RELEASE_1.0.20](RELEASE_1.0.20.md), 점검 근거는 [UI/UX 계획](UI_UX_IMPROVEMENT_PLAN.md).
+- 수집 시작 직후 미완성 문장이 저장돼 중복되던 문제를 고치고 ZIP을 다시 만들었다(219,736 bytes, SHA-256 `688d0d00…5d84`). 원인은 [DESKTOP_PARITY](DESKTOP_PARITY.md) §5.3.
 
 ### 1.0.19 (2026-12-13)
 

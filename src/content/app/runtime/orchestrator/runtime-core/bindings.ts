@@ -1,3 +1,4 @@
+import { createUnconfirmedFallbackGate } from "../../../../unconfirmed-fallback";
 import { EXTENSION_STORAGE_KEY } from "../../../../../shared/constants";
 
 import { shouldWarnBeforeUnload } from "../../../../autosave";
@@ -61,8 +62,8 @@ export function bindSettingsChanges(ctx: RuntimeCoreContext): void {
       previousSettings.filterUnconfirmedEnabled !==
       ctx.settings.filterUnconfirmedEnabled
     ) {
-      ctx.localPollingUnconfirmedFallbackBlockStreak = 0;
-      ctx.topFallbackUnconfirmedFallbackBlockStreak = 0;
+      ctx.localPollingUnconfirmedFallbackGate = createUnconfirmedFallbackGate();
+      ctx.topFallbackUnconfirmedFallbackGate = createUnconfirmedFallbackGate();
     }
     if (
       previousSettings.pollingFallbackIntervalMs !==

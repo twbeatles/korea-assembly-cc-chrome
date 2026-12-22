@@ -10,6 +10,11 @@ export interface FrameProbeResult extends DomProbeResult {
   framePath: number[];
 }
 
+interface UnconfirmedFrameFlags {
+  blockedByUnconfirmedFilter: boolean;
+  filteredUnconfirmedCount: number;
+}
+
 function emptyFrameProbe(framePath: number[] = []): FrameProbeResult {
   return {
     text: "",
@@ -101,10 +106,15 @@ function probeDocumentRoots(
 
   let best = emptyFrameProbe();
   let blockedByUnconfirmedFilter = false;
+  let filteredUnconfirmedCount = 0;
   for (const root of rootCandidates) {
     const result = readSubtitleTextBySelectors(root, selectors, options);
     blockedByUnconfirmedFilter =
       blockedByUnconfirmedFilter || Boolean(result.blockedByUnconfirmedFilter);
+    filteredUnconfirmedCount = Math.max(
+      filteredUnconfirmedCount,
+      result.filteredUnconfirmedCount ?? 0,
+    );
     if (!result.found) {
       continue;
     }
@@ -118,6 +128,7 @@ function probeDocumentRoots(
     return {
       ...best,
       blockedByUnconfirmedFilter: true,
+      filteredUnconfirmedCount,
     };
   }
 
@@ -130,7 +141,7 @@ function walkDocuments(
   path: number[],
   depth: number,
   results: FrameProbeResult[],
-  flags: { blockedByUnconfirmedFilter: boolean },
+  flags: UnconfirmedFrameFlags,
   options?: DomProbeOptions,
 ): void {
   if (
@@ -143,6 +154,10 @@ function walkDocuments(
   const current = probeDocumentRoots(rootDocument, selectors, options);
   if (current.blockedByUnconfirmedFilter) {
     flags.blockedByUnconfirmedFilter = true;
+    flags.filteredUnconfirmedCount = Math.max(
+      flags.filteredUnconfirmedCount,
+      current.filteredUnconfirmedCount ?? 0,
+    );
   }
   if (current.found) {
     results.push({
@@ -215,10 +230,13 @@ export function probeAccessibleFrames(
 ): FrameProbeResult[] {
   const selectors = getSubtitleSelectorCandidates(primarySelector);
   const results: FrameProbeResult[] = [];
-  const flags = { blockedByUnconfirmedFilter: false };
+  const flags: UnconfirmedFrameFlags = {
+    blockedByUnconfirmedFilter: false,
+    filteredUnconfirmedCount: 0,
+  };
   walkDocuments(document, selectors, [], 0, results, flags, options);
   if (!results.length && flags.blockedByUnconfirmedFilter) {
-    return [{ ...emptyFrameProbe(), blockedByUnconfirmedFilter: true }];
+    return [{ ...emptyFrameProbe(), ...flags }];
   }
   return results.sort(
     (left, right) =>
@@ -262,6 +280,7 @@ export function probeFramePath(
     return {
       ...emptyFrameProbe(framePath),
       blockedByUnconfirmedFilter: Boolean(result.blockedByUnconfirmedFilter),
+      filteredUnconfirmedCount: result.filteredUnconfirmedCount,
     };
   }
 
@@ -288,5 +307,6 @@ export function probeBestAccessibleSubtitle(
   return {
     ...emptyFrameProbe(),
     blockedByUnconfirmedFilter: Boolean(topResult.blockedByUnconfirmedFilter),
+    filteredUnconfirmedCount: topResult.filteredUnconfirmedCount,
   };
 }

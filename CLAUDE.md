@@ -533,7 +533,7 @@ When editing this repository, align with the newly implemented behavior below.
 
 - session import sanitize 는 `sourceUrl` 에 대해 `isSupportedAssemblyUrl()` 검증을 강제하며, 미지원 URL은 항상 빈 문자열로 정규화해야 합니다.
 - history `원본 페이지 열기`는 단순 non-empty 값이 아니라 supported assembly URL일 때만 활성화/실행해야 하며, 핸들러에서도 같은 검증을 재수행해야 합니다.
-- unconfirmed 필터로 container fallback 이 막힌 경우 `blockedByUnconfirmedFilter` 신호를 유지하고, local polling / top fallback / injected observer 모두 `연속 6회` 차단 시 fallback 을 일시 허용하는 동일 로직을 사용해야 합니다.
+- unconfirmed 필터로 container fallback 이 막힌 경우 `blockedByUnconfirmedFilter` 신호를 유지하고, local polling / top fallback / injected observer 모두 `연속 6회` 차단 시 fallback 을 일시 허용하는 동일 로직을 사용해야 합니다. (인식 중인 줄이 있을 때는 2026-12-22 Sync Delta가 우선한다.)
 - unconfirmed 차단 streak 는 자막 텍스트를 성공적으로 다시 읽는 즉시 0으로 리셋해야 하며, neutral miss에서는 기존 streak를 보존해야 합니다.
 - container fallback 내부 raw는 비교/복원용으로 비본회의는 `4KB tail cap`, 본회의는 full raw로 보존하고, UI preview는 별도 formatter를 통해 `400자/3줄 tail` 의미론으로만 축약 노출해야 합니다.
 - 단일 세션 export 하드 제한은 두지 않으며, runtime message 크기 초과/invalid data URL 계열 실패는 사용자 안내 문구로 매핑해야 합니다.
@@ -663,6 +663,14 @@ When editing this repository, align with the live site observation below. Detail
 - `xstat==0` 이면 사이트 플레이어가 홈으로 리다이렉트한다. 개의 전 URL로는 수집하지 않는다.
 - 위원회 xcode 재편(재경위 65, 기후노동위 62, 성평등가족위 63 등)은 제목 기반 `committeeName` 이라 수집 로직 변경이 없다.
 - 보조 호스트 `webcast.assembly.go.kr` 는 이번에도 DNS NXDOMAIN. 목록은 유지한다.
+
+## Sync Delta (2026-12-22 · 수집 시작 직후 중복 저장)
+
+When editing this repository, align with the newly implemented behavior below. 근거는 `DESKTOP_PARITY.md` §5.3을 참고한다.
+
+- 인식 중인 `.smi_word` 줄이 있으면 container fallback 을 `연속 6회` 규칙으로 풀지 않는다. 확정된 줄 없이 60초(`unconfirmedPendingRowsWaitMs`)가 지나야 풀고, 확정된 줄을 읽으면 다시 막는다. 6회 규칙은 줄 없이 하이라이트만 막을 때 쓴다.
+- 허용 여부는 읽는 시점의 인식 중 줄 수까지 보고 정한다(`resolveUnconfirmedFallbackAllowance` → `isUnconfirmedFallbackAllowed`). 첫 줄이 뜨기 전에도 배경이 있는 `#viewSubtit`의 `로딩중..` 때문에 차단 횟수가 쌓이기 때문이다.
+- 게이트는 local polling·top fallback·injected observer가 각각 갖고, 수집 시작 때 초기화한다. 데스크톱 `core/unconfirmed_fallback.py`와 같은 규칙이며 `parity/`의 `unconfirmedFallbackGate` 벡터로 검증한다.
 
 <!-- SPECKIT-AGENT-GUIDE:START -->
 

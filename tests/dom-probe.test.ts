@@ -41,7 +41,7 @@ describe("dom probe unconfirmed filtering", () => {
       ["#viewSubtit .incont"],
       {
         filterUnconfirmedEnabled: true,
-        allowUnconfirmedContainerFallback: true,
+        unconfirmedFallbackAllowance: "always",
       },
     );
 

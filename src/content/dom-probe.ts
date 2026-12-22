@@ -6,6 +6,10 @@ import {
   hasUnconfirmedSubtitleBackground,
   readObservedSubtitleRows,
 } from "./subtitle-rows";
+import {
+  isUnconfirmedFallbackAllowed,
+  type UnconfirmedFallbackAllowance,
+} from "./unconfirmed-fallback";
 import { normalizeFallbackInternalRaw } from "./fallback-preview";
 
 export interface DomProbeResult {
@@ -20,7 +24,7 @@ export interface DomProbeResult {
 
 export interface DomProbeOptions {
   filterUnconfirmedEnabled?: boolean;
-  allowUnconfirmedContainerFallback?: boolean;
+  unconfirmedFallbackAllowance?: UnconfirmedFallbackAllowance;
   sourceUrl?: string;
 }
 
@@ -114,9 +118,15 @@ function readSmiWordWindow(
 
 function shouldBlockContainerFallbackForUnconfirmed(
   root: ParentNode,
-  options?: DomProbeOptions,
+  options: DomProbeOptions | undefined,
+  pendingRowCount: number,
 ): boolean {
-  if (options?.allowUnconfirmedContainerFallback) {
+  if (
+    isUnconfirmedFallbackAllowed(
+      options?.unconfirmedFallbackAllowance,
+      pendingRowCount,
+    )
+  ) {
     return false;
   }
 
@@ -199,13 +209,14 @@ export function readSubtitleTextBySelectors(
   selectors: string[],
   options?: DomProbeOptions,
 ): DomProbeResult {
-  const blockContainerFallback = shouldBlockContainerFallbackForUnconfirmed(
-    root,
-    options,
-  );
   const filteredUnconfirmedCount = options?.filterUnconfirmedEnabled
     ? countFilteredUnconfirmedSubtitleRows(root, "#viewSubtit .smi_word")
     : 0;
+  const blockContainerFallback = shouldBlockContainerFallbackForUnconfirmed(
+    root,
+    options,
+    filteredUnconfirmedCount,
+  );
   const sourceUrl =
     options?.sourceUrl ??
     (typeof window !== "undefined" ? window.location.href : undefined);

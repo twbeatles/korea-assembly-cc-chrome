@@ -8,8 +8,9 @@ import {
   uniqueSelectors,
 } from "./reading";
 import {
-  shouldAllowUnconfirmedContainerFallback,
-  updateUnconfirmedFallbackBlockStreak,
+  createUnconfirmedFallbackGate,
+  resolveUnconfirmedFallbackAllowance,
+  updateUnconfirmedFallbackGate,
 } from "../unconfirmed-fallback";
 import type { BridgeState } from "./types";
 
@@ -75,27 +76,25 @@ export function emitCurrentSubtitle(
   state: BridgeState,
   observerActive: boolean,
 ): void {
-  const allowUnconfirmedContainerFallback =
-    shouldAllowUnconfirmedContainerFallback(
-      state.unconfirmedFallbackBlockStreak,
-    );
+  const now = Date.now();
+  const unconfirmedFallbackAllowance = resolveUnconfirmedFallbackAllowance(
+    state.unconfirmedFallbackGate,
+    now,
+  );
   const current = readSubtitleText(
     state.selectors,
     state.observerSelector,
     state.filterUnconfirmedEnabled,
-    allowUnconfirmedContainerFallback,
+    unconfirmedFallbackAllowance,
   );
   if (current.selector) {
     state.observerSelector = current.selector;
   }
 
-  state.unconfirmedFallbackBlockStreak = updateUnconfirmedFallbackBlockStreak(
-    state.unconfirmedFallbackBlockStreak,
-    {
-      blockedByUnconfirmedFilter: current.blockedByUnconfirmedFilter,
-      found: Boolean(current.text),
-      text: current.text,
-    },
+  state.unconfirmedFallbackGate = updateUnconfirmedFallbackGate(
+    state.unconfirmedFallbackGate,
+    { ...current, found: Boolean(current.text) },
+    now,
   );
 
   const compact = compactText(current.text);
@@ -179,6 +178,8 @@ export function installBridge(detail?: {
 
   teardownBridge(state);
   state.selectors = resolveSelectors(detail?.selectors);
+  // 중지했다가 다시 시작할 때 이전 수집의 대기 시간을 이어받지 않는다.
+  state.unconfirmedFallbackGate = createUnconfirmedFallbackGate();
   state.pollingIntervalMs = Math.max(100, detail?.pollingIntervalMs ?? 180);
   state.filterUnconfirmedEnabled =
     detail?.filterUnconfirmedEnabled ?? state.filterUnconfirmedEnabled;

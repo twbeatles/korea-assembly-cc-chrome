@@ -98,6 +98,7 @@ export const PIPELINE_DEFAULTS = {
   fallbackPreviewMaxChars: 400,
   fallbackPreviewMaxLines: 3,
   unconfirmedFallbackAllowStreak: 6,
+  unconfirmedPendingRowsWaitMs: 60_000,
   recentDuplicateMinLength: 8,
   mergeGapSeconds: 5,
   fallbackMergeGapFactor: 0.4,

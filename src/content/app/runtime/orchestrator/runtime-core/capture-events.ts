@@ -1,3 +1,4 @@
+import { createUnconfirmedFallbackGate } from "../../../../unconfirmed-fallback";
 import {
   applyKeepalive,
   applyReset,
@@ -343,8 +344,8 @@ export function handleTopFrameEvent(
 
     if (captureCommit.shouldCommit) {
       clearFallbackCommitCandidate(ctx);
-      ctx.localPollingUnconfirmedFallbackBlockStreak = 0;
-      ctx.topFallbackUnconfirmedFallbackBlockStreak = 0;
+      ctx.localPollingUnconfirmedFallbackGate = createUnconfirmedFallbackGate();
+      ctx.topFallbackUnconfirmedFallbackGate = createUnconfirmedFallbackGate();
       const structuredResult = applyStructuredRowsEvent(
         ctx,
         captureCommit.stableRows,
@@ -445,8 +446,8 @@ export function handleTopFrameEvent(
         persistabilityState: persistability.state,
         persistabilityHint: persistability.hint,
         unconfirmedFallbackBlockStreak: Math.max(
-          ctx.localPollingUnconfirmedFallbackBlockStreak,
-          ctx.topFallbackUnconfirmedFallbackBlockStreak,
+          ctx.localPollingUnconfirmedFallbackGate.blockStreak,
+          ctx.topFallbackUnconfirmedFallbackGate.blockStreak,
         ),
       }),
     );

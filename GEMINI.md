@@ -452,7 +452,7 @@ Use this delta as part of the current operational baseline.
 
 - session import sanitize 는 `sourceUrl` 에 대해 `isSupportedAssemblyUrl()` 검증을 강제하고, 미지원 URL은 항상 빈 문자열로 정규화해야 합니다.
 - history `원본 페이지 열기`는 supported assembly URL일 때만 버튼 활성화/실행이 가능해야 하며, 클릭 핸들러에서도 같은 조건을 재검증해야 합니다.
-- unconfirmed 필터로 container fallback 이 막힐 때 `blockedByUnconfirmedFilter` 신호를 유지하고, local polling / top fallback / injected observer 모두 `연속 6회` 차단 시 fallback 일시 허용 로직을 공통으로 써야 합니다.
+- unconfirmed 필터로 container fallback 이 막힐 때 `blockedByUnconfirmedFilter` 신호를 유지하고, local polling / top fallback / injected observer 모두 `연속 6회` 차단 시 fallback 일시 허용 로직을 공통으로 써야 합니다. (인식 중인 줄이 있을 때는 2026-12-22 Sync Delta가 우선한다.)
 - unconfirmed 차단 streak 는 자막 텍스트 재획득 시 즉시 0으로 리셋하고, neutral miss에서는 streak를 유지해야 합니다.
 - container fallback 내부 raw는 비본회의에서 `4KB tail cap` 비교용 텍스트로 유지하고, 본회의에서는 full raw 를 보존합니다. UI preview는 `400자/3줄 tail` formatter로만 축약 노출해야 합니다.
 - 단일 세션 export 는 하드 제한 없이 시도하며, runtime message 길이 초과/invalid data URL 계열 실패는 사용자 친화 메시지로 매핑해야 합니다.
@@ -525,6 +525,14 @@ When editing this repository, align with the newly implemented behavior below. �
 - `panelNarrowEnabled`(기본 `false`)를 켜면 in-page 패널이 320px 폭이 된다. 패널 `더보기`와 Options `화면 · 발언자`에서 같은 설정을 바꾼다.
 - History 자막 목록의 복사·병합·분할·삭제·전체 선택 해제 버튼은 선택한 항목이 있을 때만 렌더한다.
 - 스토어·README 이미지는 `scripts/generate-promo.mjs`로 만든다. 화면이 바뀌면 다시 생성하고, 자막은 지어낸 예시만 쓴다.
+
+## Sync Delta (2026-12-22 · 수집 시작 직후 중복 저장)
+
+When editing this repository, align with the newly implemented behavior below. 근거는 `DESKTOP_PARITY.md` §5.3을 참고한다.
+
+- 인식 중인 `.smi_word` 줄이 있으면 container fallback 을 `연속 6회` 규칙으로 풀지 않는다. 확정된 줄 없이 60초(`unconfirmedPendingRowsWaitMs`)가 지나야 풀고, 확정된 줄을 읽으면 다시 막는다. 6회 규칙은 줄 없이 하이라이트만 막을 때 쓴다.
+- 허용 여부는 읽는 시점의 인식 중 줄 수까지 보고 정한다(`resolveUnconfirmedFallbackAllowance` → `isUnconfirmedFallbackAllowed`). 첫 줄이 뜨기 전에도 배경이 있는 `#viewSubtit`의 `로딩중..` 때문에 차단 횟수가 쌓이기 때문이다.
+- 게이트는 local polling·top fallback·injected observer가 각각 갖고, 수집 시작 때 초기화한다. 데스크톱 `core/unconfirmed_fallback.py`와 같은 규칙이며 `parity/`의 `unconfirmedFallbackGate` 벡터로 검증한다.
 
 <!-- SPECKIT-AGENT-GUIDE:START -->
 

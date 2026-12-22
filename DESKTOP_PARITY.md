@@ -138,6 +138,17 @@
   - 데스크톱: 결합·fallback 게이트가 U+FEFF도 자릅니다.
 - 고친 뒤 시드 3개, 약 12만 건 비교에서 차이가 없었습니다. 찾은 사례는 공유 벡터에 추가했고 `tests/parity-contract.test.ts`의 `whitespace` 검사가 계약을 대조합니다.
 
+## 5.3 수집 시작 직후 미완성 문장 저장 (2026-12-22, 양쪽 동시 적용)
+
+실중계 특별위에서 수집을 시작한 직후, 인식 중이던 문장이 먼저 저장되고 확정된 문장이 다시 저장되거나 앞부분이 잘린 채 저장됐습니다. 수정 전 빌드로 접속한 4회 모두에서 재현됐습니다.
+
+- **원인 1**: 미확정 필터가 container fallback 을 연속 6회 막으면 일시 허용했습니다. 200ms 폴링이면 약 1.2초인데, 인식 중인 줄(`#cfe5f7`)이 확정되기까지는 실측 약 1~14.6초가 걸립니다. 접속 직후처럼 확정된 줄이 하나도 없으면 미완성 문장이 그대로 저장됐습니다.
+- **원인 2**: 첫 줄이 뜨기 전에도 `#viewSubtit` 배경(`rgb(245, 245, 245)`)과 `로딩중..` 문구 때문에 차단 횟수가 쌓입니다. 허용 여부를 읽기 전에 정했으므로, 허용 차례에 첫 줄이 나타나면 한 번 통과했습니다.
+- **수정**: 인식 중인 줄이 있으면 횟수로 풀지 않고 확정을 기다립니다. 60초(`pendingRowsFallbackWaitMs`) 동안 확정된 줄이 없으면 사이트의 확정 표시가 깨진 것으로 보고 풉니다. 줄 없이 하이라이트만 막을 때는 계속 6회 규칙을 쓰되, 읽는 순간 인식 중인 줄이 있으면 허용하지 않습니다.
+- 위치: `src/content/unconfirmed-fallback.ts`, `dom-probe.ts`, `injected-observer/reading.ts` / 데스크톱 `core/unconfirmed_fallback.py`, `capture_dom.py`.
+- 공유 계약: `capture-contract.json` `unconfirmed.pendingRowsFallbackWaitMs`, `pipeline-vectors.json` `unconfirmedFallbackGate`.
+- 회귀: `tests/unconfirmed-start-duplicate.test.ts`, `tests/unconfirmed-fallback.test.ts`, `tests/parity-contract.test.ts`.
+
 ## 6. 후속 후보
 
 - `mhwa0`/`mhwa1` 화자 전환 클래스를 speaker change 신호로 쓰기 (양쪽 동시 적용, 벡터 추가 필요).

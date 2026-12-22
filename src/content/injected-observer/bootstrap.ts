@@ -1,3 +1,4 @@
+import { createUnconfirmedFallbackGate } from "../unconfirmed-fallback";
 import {
   OBSERVER_ACTIVATE_EVENT,
   OBSERVER_CONFIG_EVENT,
@@ -23,7 +24,7 @@ if (!(window as Window & { [BRIDGE_KEY]?: BridgeState })[BRIDGE_KEY]) {
     observerActive: false,
     pollingIntervalMs: 180,
     filterUnconfirmedEnabled: true,
-    unconfirmedFallbackBlockStreak: 0,
+    unconfirmedFallbackGate: createUnconfirmedFallbackGate(),
     token: "",
   };
 

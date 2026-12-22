@@ -8,8 +8,8 @@ import {
 import { shouldEmitLocalProbeUpdate } from "../../../../local-polling";
 import { estimateRecentRaw } from "../../../../dom-probe";
 import {
-  shouldAllowUnconfirmedContainerFallback,
-  updateUnconfirmedFallbackBlockStreak,
+  resolveUnconfirmedFallbackAllowance,
+  updateUnconfirmedFallbackGate,
 } from "../../../../unconfirmed-fallback";
 
 import { resolveTopFallbackDelayMs } from "../../../../frame-coordinator";
@@ -75,20 +75,21 @@ export function startLocalPolling(ctx: RuntimeCoreContext): void {
   const pollingIntervalMs = getEffectivePollingIntervalMs(ctx);
   ctx.localPollingTimer = window.setInterval(() => {
     try {
-      const allowUnconfirmedContainerFallback =
-        shouldAllowUnconfirmedContainerFallback(
-          ctx.localPollingUnconfirmedFallbackBlockStreak,
-        );
+      const now = Date.now();
+      const unconfirmedFallbackAllowance = resolveUnconfirmedFallbackAllowance(
+        ctx.localPollingUnconfirmedFallbackGate,
+        now,
+      );
       const probe = estimateRecentRaw(document, ctx.state.currentSelector, {
         filterUnconfirmedEnabled: ctx.settings.filterUnconfirmedEnabled,
-        allowUnconfirmedContainerFallback,
+        unconfirmedFallbackAllowance,
         sourceUrl: window.location.href,
       });
-      ctx.localPollingUnconfirmedFallbackBlockStreak =
-        updateUnconfirmedFallbackBlockStreak(
-          ctx.localPollingUnconfirmedFallbackBlockStreak,
-          probe,
-        );
+      ctx.localPollingUnconfirmedFallbackGate = updateUnconfirmedFallbackGate(
+        ctx.localPollingUnconfirmedFallbackGate,
+        probe,
+        now,
+      );
       if (!probe.found || !probe.text) {
         if (probe.blockedByUnconfirmedFilter) {
           // noise filter 차단 틱마다 패널 문구를 filtered 힌트로 덮어쓰면 수집
@@ -187,13 +188,13 @@ export function runTopFrameFallbackTick(ctx: RuntimeCoreContext): void {
   }
 
   try {
-    const allowUnconfirmedContainerFallback =
-      shouldAllowUnconfirmedContainerFallback(
-        ctx.topFallbackUnconfirmedFallbackBlockStreak,
-      );
+    const unconfirmedFallbackAllowance = resolveUnconfirmedFallbackAllowance(
+      ctx.topFallbackUnconfirmedFallbackGate,
+      now,
+    );
     const probeOptions = {
       filterUnconfirmedEnabled: ctx.settings.filterUnconfirmedEnabled,
-      allowUnconfirmedContainerFallback,
+      unconfirmedFallbackAllowance,
       sourceUrl: window.location.href,
     };
     const cachedFramePath = ctx.lastSuccessfulFallbackFramePath;
@@ -209,11 +210,11 @@ export function runTopFrameFallbackTick(ctx: RuntimeCoreContext): void {
       cachedProbe && cachedProbe.found && cachedProbe.text
         ? cachedProbe
         : probeBestAccessibleSubtitle(ctx.state.currentSelector, probeOptions);
-    ctx.topFallbackUnconfirmedFallbackBlockStreak =
-      updateUnconfirmedFallbackBlockStreak(
-        ctx.topFallbackUnconfirmedFallbackBlockStreak,
-        probe,
-      );
+    ctx.topFallbackUnconfirmedFallbackGate = updateUnconfirmedFallbackGate(
+      ctx.topFallbackUnconfirmedFallbackGate,
+      probe,
+      now,
+    );
     if (!probe.found || !probe.text) {
       if (probe.blockedByUnconfirmedFilter) {
         // 위 로컬 폴링과 같은 이유: 문구 교체 없이 상태·진단만 갱신한다.

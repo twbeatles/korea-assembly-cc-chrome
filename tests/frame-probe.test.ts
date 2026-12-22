@@ -73,7 +73,7 @@ describe("probeFramePath", () => {
     });
     const relaxed = probeFramePath([0], "#viewSubtit .incont", {
       filterUnconfirmedEnabled: true,
-      allowUnconfirmedContainerFallback: true,
+      unconfirmedFallbackAllowance: "always",
     });
 
     expect(blocked.found).toBe(false);

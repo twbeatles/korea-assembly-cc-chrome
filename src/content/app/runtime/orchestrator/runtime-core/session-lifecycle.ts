@@ -1,3 +1,4 @@
+import { createUnconfirmedFallbackGate } from "../../../../unconfirmed-fallback";
 import { finalizeSession } from "../../../../../core/subtitle-pipeline";
 import { resetLiveCaptureLedgerForNewSegment } from "../../../../../core/live-capture";
 
@@ -183,8 +184,8 @@ export function resetRuntimeState(ctx: RuntimeCoreContext): void {
     deriveCommitteeName(document.title),
   );
   ctx.topFallbackMissStreak = 0;
-  ctx.localPollingUnconfirmedFallbackBlockStreak = 0;
-  ctx.topFallbackUnconfirmedFallbackBlockStreak = 0;
+  ctx.localPollingUnconfirmedFallbackGate = createUnconfirmedFallbackGate();
+  ctx.topFallbackUnconfirmedFallbackGate = createUnconfirmedFallbackGate();
   ctx.lastSuccessfulFallbackFramePath = null;
   ctx.lastSubtitleActivationAttemptAt = 0;
   ctx.lastNavigationSnapshotAt = 0;

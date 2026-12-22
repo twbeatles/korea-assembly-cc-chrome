@@ -1,3 +1,7 @@
+import {
+  createUnconfirmedFallbackGate,
+  type UnconfirmedFallbackGate,
+} from "../../../../unconfirmed-fallback";
 import type { LiveCaptureLedger } from "../../../../../core/live-capture";
 import type { SessionState } from "../../../../../core/subtitle-models";
 import type {
@@ -47,8 +51,8 @@ export interface RuntimeCoreContext {
   localHadProbeText: boolean;
   topFallbackMissStreak: number;
   lastSuccessfulFallbackFramePath: number[] | null;
-  localPollingUnconfirmedFallbackBlockStreak: number;
-  topFallbackUnconfirmedFallbackBlockStreak: number;
+  localPollingUnconfirmedFallbackGate: UnconfirmedFallbackGate;
+  topFallbackUnconfirmedFallbackGate: UnconfirmedFallbackGate;
   panelCollapsed: boolean;
   previewCollapsed: boolean;
   panelNotice: string;
@@ -128,8 +132,8 @@ export function createRuntimeCoreContext(): RuntimeCoreContext {
     localHadProbeText: false,
     topFallbackMissStreak: 0,
     lastSuccessfulFallbackFramePath: null,
-    localPollingUnconfirmedFallbackBlockStreak: 0,
-    topFallbackUnconfirmedFallbackBlockStreak: 0,
+    localPollingUnconfirmedFallbackGate: createUnconfirmedFallbackGate(),
+    topFallbackUnconfirmedFallbackGate: createUnconfirmedFallbackGate(),
     panelCollapsed: false,
     previewCollapsed: true,
     panelNotice: resolveDefaultPanelNotice(),

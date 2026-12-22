@@ -1,3 +1,9 @@
+import {
+  createUnconfirmedFallbackGate,
+  isUnconfirmedFallbackAllowed,
+  resolveUnconfirmedFallbackAllowance,
+  updateUnconfirmedFallbackGate,
+} from "../src/content/unconfirmed-fallback";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -69,6 +75,7 @@ interface CaptureContract {
   unconfirmed: {
     filterEnabledByDefault: boolean;
     containerFallbackAllowStreak: number;
+    pendingRowsFallbackWaitMs: number;
     knownHighlightBackgrounds: string[];
   };
   placeholderTexts: string[];
@@ -91,6 +98,17 @@ interface Vectors {
       maxWaitMs: number;
     };
   };
+  unconfirmedFallbackGate: Array<{
+    name: string;
+    steps: Array<{
+      atMs: number;
+      pendingRowCount: number;
+      blocked: boolean;
+      found: boolean;
+      confirmedRowCount: number;
+      expectedAllow: boolean;
+    }>;
+  }>;
   fallbackCommitGate: Array<{
     name: string;
     steps: Array<{
@@ -213,6 +231,9 @@ describe("parity capture contract (desktop ↔ chrome)", () => {
     );
     expect(PIPELINE_DEFAULTS.unconfirmedFallbackAllowStreak).toBe(
       contract.unconfirmed.containerFallbackAllowStreak,
+    );
+    expect(PIPELINE_DEFAULTS.unconfirmedPendingRowsWaitMs).toBe(
+      contract.unconfirmed.pendingRowsFallbackWaitMs,
     );
     expect(DEFAULT_EXTENSION_SETTINGS.filterUnconfirmedEnabled).toBe(
       contract.unconfirmed.filterEnabledByDefault,
@@ -349,4 +370,31 @@ describe("parity pipeline vectors (desktop ↔ chrome)", () => {
       candidate = decision.commitNow ? null : decision.candidate;
     }
   });
+
+  it.each(vectors.unconfirmedFallbackGate)(
+    "unconfirmedFallbackGate $name",
+    (c) => {
+      let gate = createUnconfirmedFallbackGate();
+      for (const step of c.steps) {
+        expect(
+          isUnconfirmedFallbackAllowed(
+            resolveUnconfirmedFallbackAllowance(gate, step.atMs),
+            step.pendingRowCount,
+          ),
+          `${step.atMs}ms`,
+        ).toBe(step.expectedAllow);
+        gate = updateUnconfirmedFallbackGate(
+          gate,
+          {
+            blockedByUnconfirmedFilter: step.blocked,
+            filteredUnconfirmedCount: step.pendingRowCount,
+            found: step.found,
+            text: step.found ? "자막" : "",
+            rows: Array.from({ length: step.confirmedRowCount }),
+          },
+          step.atMs,
+        );
+      }
+    },
+  );
 });

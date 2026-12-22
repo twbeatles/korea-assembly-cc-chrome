@@ -1,3 +1,5 @@
+import type { UnconfirmedFallbackGate } from "../unconfirmed-fallback";
+
 /** 주입 옵저버 읽기 결과·브리지 상태 타입 (단일 책임: page world 데이터 형상). */
 export type SubtitleReadResult = {
   text: string;
@@ -27,6 +29,6 @@ export type BridgeState = {
   observerActive: boolean;
   pollingIntervalMs: number;
   filterUnconfirmedEnabled: boolean;
-  unconfirmedFallbackBlockStreak: number;
+  unconfirmedFallbackGate: UnconfirmedFallbackGate;
   token: string;
 };
