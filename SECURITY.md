@@ -1,7 +1,7 @@
 # Security & Threat Model
 
 국회 AI 자막 추출기(Chrome Extension MV3)의 보안 경계와 전제를 고정한다.  
-권한 문안: `CHROME_WEB_STORE_PERMISSION_JUSTIFICATIONS.md`
+권한 문안: `docs/store/PERMISSION_JUSTIFICATIONS.md`
 
 ## 1. 신뢰 경계
 
@@ -51,7 +51,7 @@
 
 - 자막·메모·태그는 로컬에만 저장. at-rest 암호화는 브라우저 프로필에 위임.
 - JSON import: allow-list sanitize, 미지원 URL `sourceUrl` 제거, running→saved 정규화.
-- 개인정보 정책 초안: `PRIVACY_POLICY_DRAFT_KO.md` (스토어 게시 전 운영자 정보 필수).
+- 개인정보 정책 초안: `docs/store/PRIVACY_POLICY_DRAFT_KO.md` (스토어 게시 전 운영자 정보 필수).
 
 ## 7. Side panel
 

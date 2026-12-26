@@ -46,6 +46,22 @@ export async function claimCaptureOwnershipForStart(
   return claim.foreignActive;
 }
 
+/** 수집을 멈추지 않고 새 세션으로 넘어갈 때 소유권을 새 세션 id로 옮긴다. */
+export async function transferCaptureOwnership(
+  ctx: RuntimeCoreContext,
+  previousSessionId: string,
+): Promise<void> {
+  await claimCaptureOwnershipForStart(ctx);
+  if (!isTopFrame) {
+    return;
+  }
+  await releaseCaptureOwnership({
+    storage: getChromeLocalOwnershipStorage(),
+    ownerId: ctx.captureOwnerId,
+    sessionId: previousSessionId,
+  });
+}
+
 export async function releaseCaptureOwnershipForStop(
   ctx: RuntimeCoreContext,
 ): Promise<void> {

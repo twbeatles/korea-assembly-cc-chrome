@@ -7,6 +7,7 @@ import {
 import {
   applySessionContentPatch,
   applySessionMetadataPatch,
+  isStaleCaptureSnapshot,
   isStructuralEntryPatch,
   mergeCaptureSnapshotWithStoredEdits,
   mergeEditableSessionMetadata,
@@ -194,6 +195,10 @@ export async function saveSession(
   return writeMutatedSessionRecord(
     sessionId,
     (latest) => {
+      // 늦게 재전송된 이전 스냅샷이 분할·종료 기록을 덮지 않게 한다.
+      if (latest && isStaleCaptureSnapshot(session, latest)) {
+        return latest;
+      }
       if (
         options.skipIfStoredNewer &&
         latest &&
@@ -244,6 +249,9 @@ export async function updateRunningSession(
     (latest) => {
       if (!latest && deletedTombstone) {
         throwSessionStoreMutationError(DELETED_SESSION_WRITE_ERROR);
+      }
+      if (latest && isStaleCaptureSnapshot(session, latest)) {
+        return latest;
       }
       // 수집 종료(stopped)·분할 저장(saved)이 이미 더 최신 시점으로 기록됐다면
       // 늦게 도착한 running 스냅샷(메시지 재전송 등)으로 되돌리지 않는다.
@@ -390,4 +398,33 @@ export async function updateSessionContent(
       },
     },
   );
+}
+
+/**
+ * 저장된 기록의 자막 하나만 중요 표시한다. 종료 후 패널이 메모리의 전체 스냅샷을
+ * 다시 저장하지 않도록 최신 저장본에서 해당 자막만 바꾼다.
+ */
+export async function highlightSessionEntry(
+  sessionId: string,
+  entryId: string,
+): Promise<SessionRecord> {
+  return writeMutatedSessionRecord(sessionId, (latest) => {
+    if (!latest) {
+      throwSessionStoreMutationError("저장된 기록을 찾지 못했습니다.");
+    }
+    if (!latest.entries.some((entry) => entry.id === entryId)) {
+      throwSessionStoreMutationError(
+        "이 자막은 저장된 기록에서 삭제·병합·분할되어 중요 표시할 수 없습니다.",
+      );
+    }
+    return applySessionContentPatch(
+      latest,
+      {
+        entries: latest.entries.map((entry) =>
+          entry.id === entryId ? { ...entry, highlighted: true } : entry,
+        ),
+      },
+      new Date().toISOString(),
+    );
+  });
 }

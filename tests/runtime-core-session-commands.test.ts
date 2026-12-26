@@ -142,14 +142,29 @@ describe("runtime-core session commands", () => {
     document.title = "국회 본회의";
     ctx.state.status = "running";
     ctx.state.entries = [entry("entry_1", "중간 저장 문장")];
-    const { resetRuntimeState } =
-      await import("../src/content/app/runtime/orchestrator/runtime-core/session-lifecycle");
+    const previousSessionId = ctx.state.sessionId;
 
     await saveAndStartNewSession(ctx);
 
-    expect(resetRuntimeState).toHaveBeenCalledWith(ctx);
+    expect(ctx.state.sessionId).not.toBe(previousSessionId);
+    expect(ctx.state.lineageId).toBe(ctx.state.sessionId);
+    expect(ctx.state.entries).toHaveLength(0);
     expect(ctx.state.status).toBe("running");
     expect(ctx.panelNotice).toContain("새 세션으로 계속 수집");
+  });
+
+  it("does not start a new session while an automatic split is saving", async () => {
+    const ctx = createRuntimeCoreContext();
+    ctx.state.status = "running";
+    ctx.state.entries = [entry("entry_1", "분할 저장 중인 문장")];
+    ctx.segmentRolloverInFlight = true;
+    const sessionId = ctx.state.sessionId;
+
+    await saveAndStartNewSession(ctx);
+
+    expect(ctx.state.sessionId).toBe(sessionId);
+    expect(ctx.segmentRolloverInFlight).toBe(true);
+    expect(ctx.panelNotice).toContain("자동 분할 저장이 진행 중");
   });
 
   it("warns once as capacity approaches the segment limit", () => {

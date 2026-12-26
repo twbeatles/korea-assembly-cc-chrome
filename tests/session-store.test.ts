@@ -910,7 +910,7 @@ describe("session store", () => {
     }
   });
 
-  it("deduplicates carry-over entries and keeps speaker metadata in JSON export", async () => {
+  it("keeps every stored entry and speaker metadata in JSON export", async () => {
     const session: SessionRecord = {
       ...buildSession("session_export_cleanup", "saved"),
       subtitleCount: 4,
@@ -961,16 +961,13 @@ describe("session store", () => {
     const payload = await exportSessionData(session, "json");
     const parsed = JSON.parse(payload.content) as SessionRecord;
 
-    expect(parsed.entries).toHaveLength(3);
-    expect(parsed.entries.map((entry) => entry.text)).toEqual([
-      "늘 그 과정에서 문제를 제기하는 분들이 계십니다 그래서 제기되는 문제가 몇 가지가 있습니다",
-      "알고 있습니다 그러면",
-      "예 알고 있습니다 그러면 이것에 대해서 답을 해야 되는 것 같습니다",
-    ]);
+    expect(parsed.entries.map((entry) => entry.text)).toEqual(
+      session.entries.map((entry) => entry.text),
+    );
     // JSON 단일 세션 export 는 복원 가능하도록 발언자 메타를 유지한다.
     expect(parsed.entries[0].speakerColor).toBe("rgb(35, 124, 147)");
     expect(parsed.entries[0].speakerChannel).toBe("primary");
-    expect(parsed.entries[2].speakerChannel).toBe("secondary");
+    expect(parsed.entries[3].speakerChannel).toBe("secondary");
   });
 
   it("trims cumulative carry-over text in TXT export by default without timestamps", async () => {

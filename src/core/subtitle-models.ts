@@ -61,6 +61,16 @@ export interface SessionRecord {
   qualityStats?: SessionQualityStats;
   lineageId?: string;
   segmentNumber?: number;
+  /**
+   * 수집 탭이 스냅샷을 만들 때마다 늘리는 번호. 늦게 도착한 이전 스냅샷을
+   * 저장소가 구분한다. 내부용이라 JSON 내보내기·백업에는 넣지 않는다.
+   */
+  captureRevision?: number;
+  /**
+   * 사용자가 삭제·병합·분할로 없앤 자막 id. 값이 있으면(빈 배열 포함) 저장된 자막
+   * 구성이 수집 스냅샷보다 우선한다. 내부용이라 JSON 내보내기·백업에는 넣지 않는다.
+   */
+  removedEntryIds?: string[];
   entries: SubtitleEntry[];
 }
 
@@ -178,7 +188,21 @@ export function cloneSessionRecord(record: SessionRecord): SessionRecord {
       ? { ...record.speakerLabels }
       : undefined,
     qualityStats: record.qualityStats ? { ...record.qualityStats } : undefined,
+    removedEntryIds: record.removedEntryIds
+      ? [...record.removedEntryIds]
+      : undefined,
     entries: record.entries.map(cloneEntry),
+  };
+}
+
+/** 백업 파일용 복제. 저장소 내부 표식을 뺀다. */
+export function cloneSessionRecordForBackup(
+  record: SessionRecord,
+): SessionRecord {
+  return {
+    ...cloneSessionRecord(record),
+    captureRevision: undefined,
+    removedEntryIds: undefined,
   };
 }
 

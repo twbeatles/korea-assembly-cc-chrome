@@ -65,6 +65,9 @@ function createDependencies(): BackgroundCommandDependencies {
     persistSessionRecord: vi.fn(async () => ({
       updatedAt: "2026-03-10T09:00:03.000Z",
     })),
+    highlightSessionEntry: vi.fn(async () => ({
+      updatedAt: "2026-03-10T09:00:04.000Z",
+    })),
     deleteSessionRecord: vi.fn(async () => undefined),
     loadSessionRecord: vi.fn(async () => buildSession("saved")),
     exportSessionRecordData: vi.fn(async () => ({
@@ -103,6 +106,27 @@ describe("service worker command helpers", () => {
       false,
     );
     expect(isMessageFromOwnExtension({ id: "other-extension" })).toBe(false);
+  });
+
+  it("highlights one stored entry and rejects malformed targets", async () => {
+    const dependencies = createDependencies();
+    const message = {
+      type: "HIGHLIGHT_SESSION_ENTRY" as const,
+      sessionId: "session_background",
+      entryId: "entry_background_1",
+    };
+    expect(isBackgroundCommandMessage(message)).toBe(true);
+    await expect(
+      handleBackgroundCommand(message, ownSender(), dependencies),
+    ).resolves.toEqual({ ok: true, updatedAt: "2026-03-10T09:00:04.000Z" });
+    await expect(
+      handleBackgroundCommand(
+        { ...message, entryId: "" },
+        ownSender(),
+        dependencies,
+      ),
+    ).resolves.toMatchObject({ ok: false });
+    expect(dependencies.highlightSessionEntry).toHaveBeenCalledTimes(1);
   });
 
   it("recognizes supported background command messages", () => {

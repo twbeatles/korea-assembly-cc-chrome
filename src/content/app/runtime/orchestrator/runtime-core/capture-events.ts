@@ -12,8 +12,16 @@ import {
   reconcileLiveCapture,
   setLiveRowBaseline,
 } from "../../../../../core/live-capture";
-import { cloneState } from "../../../../../core/subtitle-models";
-import { OBSERVER_BRIDGE_SOURCE } from "../../../../../shared/constants";
+import {
+  cloneState,
+  type SubtitleEntry,
+} from "../../../../../core/subtitle-models";
+import { MIN_COMPACT_ANCHOR } from "../../../../../core/subtitle-pipeline/types";
+import { compactSubtitleText } from "../../../../../core/text-normalizer";
+import {
+  OBSERVER_BRIDGE_SOURCE,
+  PIPELINE_DEFAULTS,
+} from "../../../../../shared/constants";
 
 import type {
   ObservedSubtitleRow,
@@ -65,6 +73,7 @@ import { scheduleRunningPersist } from "./persistence";
 import {
   clearFallbackCommitCandidate,
   flushFallbackCommitCandidate,
+  isFallbackCommitOverdue,
   observeFallbackCommitCandidate,
 } from "./fallback-commit";
 import { rollOverRunningSessionSegment } from "./session-lifecycle";
@@ -96,6 +105,29 @@ export function applyPreviewStateOnly(
   return true;
 }
 
+/**
+ * 화면 초기화로 ledger 를 비운 뒤 같은 줄이 다시 보일 때 이미 저장한 자막을 찾는다.
+ * key 와 본문이 모두 같거나, 충분히 긴 저장 본문이 이어서 늘어난 경우만 같은 줄로 본다.
+ */
+export function findReobservedRowEntry(
+  entries: SubtitleEntry[],
+  key: string,
+  text: string,
+): SubtitleEntry | undefined {
+  const compact = compactSubtitleText(text);
+  const entry = entries
+    .slice(-PIPELINE_DEFAULTS.liveLedgerMaxRows)
+    .findLast((candidate) => candidate.sourceNodeKey === key);
+  if (!entry) {
+    return undefined;
+  }
+  const stored = compactSubtitleText(entry.originalText ?? entry.text);
+  return stored === compact ||
+    (stored.length >= MIN_COMPACT_ANCHOR && compact.startsWith(stored))
+    ? entry
+    : undefined;
+}
+
 export function applyStructuredRowsEvent(
   ctx: RuntimeCoreContext,
   rows: ObservedSubtitleRow[],
@@ -115,6 +147,11 @@ export function applyStructuredRowsEvent(
     ctx.liveCaptureLedger,
     captureEvent,
   );
+  // 구조화 수집이 이어지는 중에 새 key 로 나온 줄은 같은 말이어도 별도 발언이다.
+  // 수집 시작·초기화·fallback 직후의 첫 묶음만 이미 저장한 내용과 비교한다
+  // (데스크톱 `_process_structured_preview` 와 같은 규칙).
+  const wasStructured = ctx.liveCaptureLedger.captureMode === "structured";
+  const initialBaseline = ctx.state.confirmedCompact;
   ctx.liveCaptureLedger = reconciliation.ledger;
 
   let changed =
@@ -134,8 +171,29 @@ export function applyStructuredRowsEvent(
       ctx.liveCaptureLedger = setLiveRowBaseline(
         ctx.liveCaptureLedger,
         rowChange.key,
-        ctx.state.confirmedCompact,
+        wasStructured && rowChange.isNew ? "" : initialBaseline,
       );
+      const reobserved = wasStructured
+        ? undefined
+        : findReobservedRowEntry(
+            ctx.state.entries,
+            rowChange.key,
+            liveRow.text,
+          );
+      if (reobserved) {
+        ctx.liveCaptureLedger = markLiveRowCommitted(
+          setLiveRowBaseline(ctx.liveCaptureLedger, rowChange.key, ""),
+          rowChange.key,
+          reobserved.id,
+        );
+        if (
+          compactSubtitleText(reobserved.text) ===
+          compactSubtitleText(liveRow.text)
+        ) {
+          sawDuplicate = true;
+          return;
+        }
+      }
       liveRow = getLiveRow(ctx.liveCaptureLedger, rowChange.key);
       if (!liveRow) {
         return;
@@ -257,6 +315,32 @@ export function flushQueuedSegmentRolloverEvent(ctx: RuntimeCoreContext): void {
       return !ctx.segmentRolloverInFlight;
     },
   );
+}
+
+/**
+ * 진행 중인 전환을 취소하고, 전환을 기다리던 자막을 현재 세션에 반영한다.
+ * 종료·페이지 이탈 스냅샷을 만들기 직전에 쓴다.
+ */
+export function drainQueuedEventsIntoCurrentSession(
+  ctx: RuntimeCoreContext,
+  now = Date.now(),
+): void {
+  const wasInFlight = ctx.segmentRolloverInFlight;
+  ctx.segmentRolloverToken += 1;
+  ctx.segmentRolloverInFlight = false;
+  const pending = ctx.queuedSegmentRolloverEvents;
+  ctx.queuedSegmentRolloverEvents = [];
+  ctx.drainingEventsForStop = true;
+  try {
+    if (wasInFlight && isFallbackCommitOverdue(ctx, now)) {
+      flushFallbackCommitCandidate(ctx, now);
+    }
+    for (const event of pending) {
+      handleTopFrameEvent(ctx, event);
+    }
+  } finally {
+    ctx.drainingEventsForStop = false;
+  }
 }
 
 export function forwardToTop(

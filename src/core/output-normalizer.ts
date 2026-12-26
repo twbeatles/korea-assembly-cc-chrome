@@ -209,11 +209,18 @@ export function normalizeEntriesForOutput(
   return entries.reduce<SubtitleEntry[]>((kept, entry) => {
     const cloned = cloneOutputEntry(entry, options);
     const recentEntries = kept.slice(-OUTPUT_DUPLICATE_LOOKBACK);
+    // 화면 이월로 볼 수 있는 짧은 간격의 자막만 본문 비교에 쓴다. 시간이 지난 뒤
+    // 같은 말을 다시 한 발언은 남긴다.
+    const carryOverCandidates = recentEntries.filter(
+      (previous) =>
+        Math.abs(getEntryTimestamp(cloned) - getEntryTimestamp(previous)) <=
+        OUTPUT_DUPLICATE_WINDOW_MS,
+    );
     if (isExactCarryOverDuplicate(cloned, recentEntries)) {
       return kept;
     }
 
-    const trimmedText = trimCarryOverText(cloned.text, recentEntries);
+    const trimmedText = trimCarryOverText(cloned.text, carryOverCandidates);
     if (!trimmedText) {
       return kept;
     }

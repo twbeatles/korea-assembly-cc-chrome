@@ -222,6 +222,58 @@ try {
   }
   assert.ok(exportedSession);
 
+  // 메모만 바꾼 편집도 IndexedDB에 남아야 한다 (감사 Round 6 ISSUE-001).
+  const firstCard = historyPage.locator(".entry-card").first();
+  await firstCard.getByRole("button", { name: "수정", exact: true }).click();
+  await firstCard.getByLabel("이 자막의 메모").fill("스모크 행 메모");
+  await firstCard
+    .getByRole("button", { name: "수정 저장", exact: true })
+    .click();
+  await firstCard.locator("small", { hasText: "스모크 행 메모" }).waitFor();
+  await historyPage.reload();
+  await historyPage.locator(".session-item").first().click();
+  await firstCard.locator("small", { hasText: "스모크 행 메모" }).waitFor();
+
+  // History에서 나눈 자막은 종료된 패널의 TXT 저장으로 되돌아가지 않아야 한다
+  // (감사 Round 6 ISSUE-002).
+  const [head, ...rest] = committedTexts[0].split(" ");
+  const editedTexts = [head, rest.join(" "), ...committedTexts.slice(1)];
+  await historyPage.locator(".entry-check input").first().check();
+  await historyPage
+    .getByRole("button", { name: "선택 분할", exact: true })
+    .click();
+  await historyPage
+    .getByLabel("분할할 자막")
+    .fill(`${head}\n${rest.join(" ")}`);
+  await historyPage
+    .getByRole("button", { name: "분할 저장", exact: true })
+    .click();
+  await historyPage.waitForFunction(
+    (count) => document.querySelectorAll(".entry-card").length === count,
+    editedTexts.length,
+  );
+  await clickPanelButton(page, "TXT 저장");
+  const panelDownload = await waitForDownload(
+    historyPage,
+    "txt",
+    downloadedIds,
+  );
+  downloadedIds.add(panelDownload.id);
+  const panelLines = (await readFile(panelDownload.filename, "utf8"))
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  assert.ok(
+    panelLines.some((line) => line.endsWith(head)),
+    "Panel export must use the split edited in History",
+  );
+  await historyPage.reload();
+  await historyPage.locator(".session-item").first().click();
+  await historyPage.locator(".entry-card").first().waitFor();
+  assert.deepEqual(
+    await historyPage.locator(".entry-card p").allTextContents(),
+    editedTexts,
+  );
+
   // Starting again creates a new capture. Confirm fallback text is committed,
   // then ensure it survives stop/reload without leaking the previous session.
   await page

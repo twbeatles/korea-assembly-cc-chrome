@@ -67,8 +67,8 @@ import {
 import { clearFallbackCommitCandidate } from "./fallback-commit";
 import {
   clearStructuredRuntimeState,
+  drainQueuedEventsIntoCurrentSession,
   flushQueuedSegmentRolloverEvent,
-  handleTopFrameEvent,
 } from "./capture-events";
 import {
   dispatchObserverConfig,
@@ -412,20 +412,7 @@ export async function startCapture(ctx: RuntimeCoreContext): Promise<void> {
 export async function stopCaptureUnlocked(
   ctx: RuntimeCoreContext,
 ): Promise<void> {
-  ctx.segmentRolloverToken += 1;
-  ctx.segmentRolloverInFlight = false;
-  if (ctx.queuedSegmentRolloverEvents.length > 0) {
-    const pending = ctx.queuedSegmentRolloverEvents;
-    ctx.queuedSegmentRolloverEvents = [];
-    ctx.drainingEventsForStop = true;
-    try {
-      for (const event of pending) {
-        handleTopFrameEvent(ctx, event);
-      }
-    } finally {
-      ctx.drainingEventsForStop = false;
-    }
-  }
+  drainQueuedEventsIntoCurrentSession(ctx);
   clearRunningPersistTimer(ctx);
   clearPendingReset(ctx);
   ctx.lastSegmentCapacityWarningReason = null;

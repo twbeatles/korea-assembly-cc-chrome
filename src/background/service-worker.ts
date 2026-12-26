@@ -35,6 +35,7 @@ import {
   deleteSession,
   exportSessionData,
   exportSessionLineageData,
+  highlightSessionEntry,
   loadSession,
   saveSession,
   updateRunningSession,
@@ -470,6 +471,7 @@ async function handleMessage(
           : await saveSession(record);
       return { updatedAt: saved.updatedAt };
     },
+    highlightSessionEntry,
     deleteSessionRecord: deleteSession,
     loadSessionRecord: loadSession,
     exportSessionRecordData: exportSessionData,

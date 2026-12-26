@@ -4,15 +4,14 @@
 
 ## 현재 운영 기준 (2026-11-05)
 
-- 현재 배포 준비 버전은 **1.0.20**이다(1.0.18은 스토어 제출 완료). package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보는 `RELEASE_1.0.20.md`, 변경 이력은 `DEPLOYMENT.md` §11을 참고한다.
+- 현재 배포 준비 버전은 **1.0.21**이다(1.0.18은 스토어 제출 완료). package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보와 변경 이력은 `docs/CHANGELOG.md`를 참고한다. 문서는 `docs/`에 두고 루트에는 README·SECURITY·AGENTS·CLAUDE·GEMINI만 둔다. 버전별 릴리스 문서는 따로 만들지 않는다.
 
 - 사용자 명시 요청 없이 Spec Kit/speckit 또는 claude-mem 스킬을 사용하지 않는다. 요청이 없으면 일반 구현·테스트를 바로 진행한다. 아래 Spec Kit 가이드는 명시적으로 요청한 경우에만 적용한다.
 - 현재 툴체인·CI·커버리지 기준은 **Node 26 / Vitest 5**다.
 - 설정 쓰기는 `assembly-settings-write` Web Lock 안에서 최신 값을 읽고 부분 변경을 병합한다. 페이지 origin의 content script는 `UPDATE_SETTINGS`로 SW에 위임한다. Options는 로드 이후 실제 수정한 필드만 저장하며, 메모리 상태는 durable 저장 성공 후 갱신한다.
 - 구버전 설정은 기본값을 먼저 합치지 않고 원본을 정규화해야 alias와 custom 분할 임계값이 보존된다.
 - Offscreen 문서는 SW 중단 후에도 살아 있을 수 있다. 다운로드 Blob 매핑은 매 작업 전에 최초 복원하고 변경을 직렬화한다. 이전 SW가 만든 URL도 완료·중단 시 revoke하며, 등록보다 먼저 완료된 다운로드는 현재 상태 조회로 정리한다.
-- 설정·다운로드 및 캡처/브리지 추가 감사는 `PROJECT_AUDIT_ROUND2.md`를 참고한다.
-- 1.0.18 기준 Round 3 감사와 후속 수정은 `PROJECT_AUDIT.md` 및 `AUDIT_REMEDIATION.md`의 Round 3 대응을 참고한다. 최신 감사는 Round 5(`PROJECT_AUDIT.md`)이며 대응은 `AUDIT_REMEDIATION.md`의 Round 5 대응에 있다.
+- 1.0.18 기준 Round 3 감사와 후속 수정은 `docs/audits/PROJECT_AUDIT.md` 및 `docs/audits/AUDIT_REMEDIATION.md`의 Round 3 대응을 참고한다. 최신 감사는 Round 6(`docs/audits/PROJECT_AUDIT.md`)이며 대응은 `docs/audits/AUDIT_REMEDIATION.md`의 Round 6 대응에 있다.
 - History 내보내기는 Options의 `txtExportEntryNotesEnabled`를 일반·선택·lineage·분할 경로 모두에 전달한다. 시간 범위는 다른 회의(lineage)를 열면 비우고, 범위 결과가 0건이면 다운로드 대신 안내한다.
 - 세션 쓰기는 양 백엔드의 최신 record를 비교한 뒤 mutator에 전달한다. IDB transaction 내부에서는 Chrome storage를 await하지 않는다. IDB 쓰기가 실패하면 transaction에서 읽은 원본도 폴백 병합에 사용한다.
 - IDB 원본을 읽지 못한 캡처 폴백에는 내부 `unreconciledFallback` 표식을 저장한다. 복구 후 원본 편집을 병합하되 폴백에서 명시적으로 비운 메타데이터도 존중한다. 표식은 JSON·정상 IDB 저장 정규화에서 제외한다.
@@ -20,7 +19,7 @@
 - 개별 IDB 삭제 실패는 상위로 전파한다. 최종 stopped 저장 실패는 메모리 guard와 함께 durable 종료 큐 적재도 시도한다.
 - Stop의 대기 이벤트 drain 중에는 새 세그먼트 rollover를 시작하지 않는다.
 - 백업은 시작 시 ID 집합을 고정하고 각 record 내용은 읽는 시점 기준이다. 도중 삭제·읽기 실패면 파일 생성을 중단한다. 25 MiB 초과는 세그먼트 전체 JSON을 개별 저장하도록 안내하며, 같은 ID의 부분 JSON은 자동 병합되지 않는다.
-- 감사 제안 대응·검증 범위는 `AUDIT_REMEDIATION.md`를 참고한다.
+- 감사 제안 대응·검증 범위는 `docs/audits/AUDIT_REMEDIATION.md`를 참고한다.
 
 ## 1. 현재 프로젝트 상태
 
@@ -206,11 +205,11 @@ src/
 - `TXT`: 기본은 호환성을 위해 text 중심 출력입니다. 설정에 따라 timestamp, speaker, entry note/labels/중요 표시를 포함할 수 있습니다.
 - `SRT`: 세션 시작 기준 상대 시간, `HH:MM:SS,mmm`
 - `VTT`: 세션 시작 기준 상대 시간, `HH:MM:SS.mmm`
-- `JSON`: 세션 전체 복원 가능한 구조
+- `JSON`: 세션 전체 복원 가능한 구조. 저장된 entry 를 그대로 내보내며 중복 정리를 하지 않습니다.
 - JSON payload 와 backup/import sanitize 경로는 `lineageId`, `segmentNumber` 를 보존해야 하며, 기존 JSON 에 두 필드가 없으면 기본값 규칙을 적용해야 합니다.
 - 수동 `saveSession` / `exportSessionData` 경로는 세션의 committed `entries` 전체를 사용하며, preview-only 항목으로 내려가지 않습니다.
 - **저장(`saveSession` / `updateRunningSession` / `updateSessionContent` 등) 경로**는 structural sanitize만 수행하고 carry-over exact duplicate 제거를 하지 않습니다 (`sanitizeEntriesForStorage`).
-- **export / copy 직전**에만 carry-over exact duplicate 정리를 적용합니다 (`normalizeEntriesForOutput` / `normalizeSessionForExport`).
+- **JSON 을 제외한 export / copy 직전**에만, 시작 시각 차이가 12초 이내인 자막에 한해 carry-over exact duplicate 정리를 적용합니다 (`normalizeEntriesForOutput` / `normalizeSessionForExport`).
 
 ### 7.2 Session Store
 
@@ -325,12 +324,13 @@ src/
 ## 9. 관련 문서
 
 - 메인 설명: `README.md`
-- 배포 절차: `DEPLOYMENT.md`
-- 스토어 권한 문안: `CHROME_WEB_STORE_PERMISSION_JUSTIFICATIONS.md`
-- 개인정보 처리 초안: `PRIVACY_POLICY_DRAFT_KO.md`
-- 국회 중계 사이트 실측: `SITE_COMPATIBILITY_REVIEW_2026-09-17.md`
-- 데스크톱(`korea-assembly-cc`)과의 수집 알고리즘 정합·2026-10-22 사이트 실측: `DESKTOP_PARITY.md`, 공유 계약 `parity/README.md`
-- 실중계 스모크: `LIVE_CAPTURE_SMOKE_CHECKLIST.md`
+- 문서 목록: `docs/README.md`
+- 배포 절차: `docs/DEPLOYMENT.md`, 변경 이력: `docs/CHANGELOG.md`
+- 스토어 권한 문안: `docs/store/PERMISSION_JUSTIFICATIONS.md`
+- 개인정보 처리 초안: `docs/store/PRIVACY_POLICY_DRAFT_KO.md`
+- 국회 중계 사이트 실측: `docs/reference/SITE_COMPATIBILITY_REVIEW_2026-09-17.md`
+- 데스크톱(`korea-assembly-cc`)과의 수집 알고리즘 정합·2026-10-22 사이트 실측: `docs/reference/DESKTOP_PARITY.md`, 공유 계약 `parity/README.md`
+- 실중계 스모크: `docs/testing/LIVE_CAPTURE_SMOKE_CHECKLIST.md`
 
 ## Sync Delta (2026-07-13)
 
@@ -609,7 +609,7 @@ When editing this repository, align with the implementation behavior below. 롤�
 - `normalizeSessionRecord` uses `sanitizeSessionId` + `sanitizeQualityStats` (not shallow qualityStats copy).
 - Settings sanitize accepts alias `exportSpeakerEnabled` → `txtExportSpeakerEnabled` when the canonical key is absent.
 - Prepared snapshots still drop `pendingPreviews` without materializing them (`session-lifecycle` tests cover committed + pending mix).
-- Live mid-stream smoke checklist: `LIVE_CAPTURE_SMOKE_CHECKLIST.md`.
+- Live mid-stream smoke checklist: `docs/testing/LIVE_CAPTURE_SMOKE_CHECKLIST.md`.
 
 ## Sync Delta (2026-08-12 · non-functional)
 
@@ -654,7 +654,7 @@ Use this delta as the current operational baseline.
 
 ## Sync Delta (2026-09-17 · 국회 중계 사이트 실측)
 
-When editing this repository, align with the live site observation below. Details: `SITE_COMPATIBILITY_REVIEW_2026-09-17.md`.
+When editing this repository, align with the live site observation below. Details: `docs/reference/SITE_COMPATIBILITY_REVIEW_2026-09-17.md`.
 
 - 주 호스트 `assembly.webcast.go.kr` 의 생중계 플레이어는 계속 `main/player.asp?xcode=&xcgcd=` 이다. 기자회견은 `main/pressplayer.asp`.
 - 2026-09-17 11:19 KST 개의 중 실측 링크: 외통위 `xcode=48&xcgcd=DCM000048224390101`, 복지위 `xcode=33&xcgcd=DCM000033224390201`. 둘 다 AI 자막 `wss://smiai.webcast.go.kr:8091/aistt/…`.
@@ -666,7 +666,7 @@ When editing this repository, align with the live site observation below. Detail
 
 ## Sync Delta (2026-12-22 · 수집 시작 직후 중복 저장)
 
-When editing this repository, align with the newly implemented behavior below. 근거는 `DESKTOP_PARITY.md` §5.3을 참고한다.
+When editing this repository, align with the newly implemented behavior below. 근거는 `docs/reference/DESKTOP_PARITY.md` §5.3을 참고한다.
 
 - 인식 중인 `.smi_word` 줄이 있으면 container fallback 을 `연속 6회` 규칙으로 풀지 않는다. 확정된 줄 없이 60초(`unconfirmedPendingRowsWaitMs`)가 지나야 풀고, 확정된 줄을 읽으면 다시 막는다. 6회 규칙은 줄 없이 하이라이트만 막을 때 쓴다.
 - 허용 여부는 읽는 시점의 인식 중 줄 수까지 보고 정한다(`resolveUnconfirmedFallbackAllowance` → `isUnconfirmedFallbackAllowed`). 첫 줄이 뜨기 전에도 배경이 있는 `#viewSubtit`의 `로딩중..` 때문에 차단 횟수가 쌓이기 때문이다.
@@ -697,7 +697,7 @@ When editing this repository, align with the coverage calibration below.
 
 ## Sync Delta (2026-10-22 · 데스크톱 수집 알고리즘 정합)
 
-When editing this repository, align with the cross-repository parity contract below. Details: `DESKTOP_PARITY.md`.
+When editing this repository, align with the cross-repository parity contract below. Details: `docs/reference/DESKTOP_PARITY.md`.
 
 - 형제 저장소 `korea-assembly-cc`(PySide6 + Selenium 데스크톱)와 수집 알고리즘을 같이 유지한다. 코드 공유 대신 `parity/capture-contract.json`(사이트·DOM·상수·의도적 차이)과 `parity/pipeline-vectors.json`(순수 함수 벡터)을 두 저장소에 같은 내용으로 둔다.
 - `tests/parity-contract.test.ts` 가 이 저장소 상수/함수를 계약·벡터와 대조한다. 수집 의미론을 바꾸면 `parity/` 를 먼저 고치고 데스크톱 `tests/test_parity_contract.py` 도 통과하게 맞춘 뒤 `node scripts/check-parity-sync.mjs --write` 로 사본을 맞춘다.
@@ -711,7 +711,7 @@ When editing this repository, align with the cross-repository parity contract be
 
 ## Sync Delta (2026-12-22 · UI/UX 전면 점검)
 
-When editing this repository, align with the newly implemented behavior below. 근거와 항목별 내용은 `UI_UX_IMPROVEMENT_PLAN.md`를 참고한다.
+When editing this repository, align with the newly implemented behavior below. 점검 문서는 삭제했으며 필요하면 git 이력의 `UI_UX_IMPROVEMENT_PLAN.md`를 본다.
 
 - 자막 목록 따라가기는 사용자의 scroll 이벤트로만 멈춘다(`followingLatest`). 목록 높이가 바뀌면 ResizeObserver가 바닥을 유지한다. 갱신 시점의 스크롤 위치로 다시 판정하지 않는다. 사이드 패널은 `useFollowLatest`로 같은 규칙을 쓴다.
 - 패널 행은 제자리에 있으면 다시 붙이지 않는다(글자 선택·`role="log"` 재낭독 방지).
@@ -725,6 +725,16 @@ When editing this repository, align with the newly implemented behavior below. �
 - `panelNarrowEnabled`(기본 `false`)를 켜면 in-page 패널이 320px 폭이 된다. 패널 `더보기`와 Options `화면 · 발언자`에서 같은 설정을 바꾼다.
 - History 자막 목록의 복사·병합·분할·삭제·전체 선택 해제 버튼은 선택한 항목이 있을 때만 렌더한다.
 - 스토어·README 이미지는 `scripts/generate-promo.mjs`로 만든다. 화면이 바뀌면 다시 생성하고, 자막은 지어낸 예시만 쓴다.
+
+## Sync Delta (2026-12-26 · 감사 Round 6)
+
+When editing this repository, align with the newly implemented behavior below. 근거는 `docs/audits/AUDIT_REMEDIATION.md`의 Round 6 대응을 참고한다.
+
+- 청크 digest(`entry-chunks.ts`)는 entry 의 모든 필드를 포함한다. 필드를 골라 넣지 않는다. 빠진 필드는 저장이 조용히 생략된다. 편집 저장 테스트는 반환값이 아니라 다시 읽은 값으로 확인한다.
+- `captureRevision`(스냅샷 순번)과 `removedEntryIds`(History 구조 편집에서 없앤 id)는 내부 표식이다. 저장소 정규화에서 보존하고 JSON 내보내기·백업에서는 뺀다. 저장본보다 앞선 순번의 스냅샷은 쓰지 않는다.
+- 종료되어 저장까지 끝난 세션은 패널 내보내기 전에 다시 저장하지 않는다. 패널 중요 표시는 `HIGHLIGHT_SESSION_ENTRY`로 해당 entry 만 바꾼다. 삭제한 기록은 `지금 저장`으로만 복원된다.
+- 구조화 수집이 이어지는 동안 새 key 의 줄은 빈 baseline 으로 비교한다(별도 발언). 첫 묶음·fallback 직후만 전체 이력과 비교한다. reset 뒤 재관측은 `findReobservedRowEntry`가 기존 entry 에 연결한다.
+- `중간 저장 후 새 세션`은 자동 분할과 같은 대기 큐·이력 승계를 쓴다. 전환 중에는 fallback 확정을 미루고, 페이지 이탈 시 대기 큐를 먼저 현재 세션에 반영한다.
 
 ## Spec Kit / Spec-Driven Development (AI 에이전트 필독)
 

@@ -3,6 +3,8 @@ import {
   type ExportFormat,
 } from "../../../../../core/subtitle-models";
 
+import { resetLiveCaptureLedgerForNewSegment } from "../../../../../core/live-capture";
+
 import { mapDownloadErrorMessage } from "../../../../../shared/download-errors";
 import { applyPersistSuccess } from "../../../../autosave";
 
@@ -26,20 +28,54 @@ import {
   resolveSegmentCapacityWarning,
 } from "../../../../runtime/segmentation-policy";
 
+import { buildDetachedRunningSessionState } from "../../../../runtime/segment-rollover";
+
 import { isTopFrame } from "../../constants";
 
 import { deriveCommitteeName } from "../helpers";
 import type { RuntimeCoreContext } from "./context";
 import { reportRuntimeError, setPanelNotice } from "./notices";
-import { syncUserInterfaces } from "./panel-status";
+import {
+  getLivePreviewText,
+  setPersistabilityState,
+  syncUserInterfaces,
+} from "./panel-status";
+import { clearRunningPersistTimer } from "./timers";
+import { transferCaptureOwnership } from "./ownership";
+import { flushQueuedSegmentRolloverEvent } from "./capture-events";
 import {
   buildPreparedSessionState,
   buildVisibleOutputEntries,
   buildVisibleSessionRecord,
 } from "./snapshots";
 import { persistSessionRecord, scheduleRunningPersist } from "./persistence";
-import { dispatchObserverConfig } from "./observer-bridge";
-import { resetRuntimeState } from "./session-lifecycle";
+
+/**
+ * 종료한 세션이 이미 저장소에 있는지 판정한다. 있으면 History 에서 바꾼 내용이
+ * 기준이므로 메모리에 남은 수집 당시 스냅샷을 다시 저장하지 않는다.
+ */
+function isStoredStoppedSession(ctx: RuntimeCoreContext): boolean {
+  return (
+    ctx.state.status !== "running" &&
+    ctx.state.lastPersistedAt !== null &&
+    ctx.failedStoppedSessionGuard.record?.id !== ctx.state.sessionId
+  );
+}
+
+function withHighlightedEntry(
+  ctx: RuntimeCoreContext,
+  entryId: string,
+): RuntimeCoreContext["state"] {
+  return {
+    ...ctx.state,
+    updatedAt: new Date().toISOString(),
+    entries: ctx.state.entries.map((entry) =>
+      entry.id === entryId
+        ? { ...cloneEntry(entry), highlighted: true }
+        : entry,
+    ),
+  };
+}
 
 /** 저장·내보내기·복사 등 사용자 명령 (단일 책임: 명령 실행). */
 export async function saveCurrentSessionSnapshotUnlocked(
@@ -115,25 +151,62 @@ export async function saveAndStartNewSession(
       return;
     }
 
-    const result = await saveCurrentSessionSnapshotUnlocked(ctx);
-    if (!result.saved) {
+    if (ctx.segmentRolloverInFlight) {
+      setPanelNotice(
+        ctx,
+        "자동 분할 저장이 진행 중입니다. 잠시 뒤 다시 시도하세요.",
+      );
       syncUserInterfaces(ctx);
       return;
     }
 
-    resetRuntimeState(ctx);
-    ctx.lastSegmentCapacityWarningReason = null;
-    clearAutoStartCooldown(isTopFrame);
-    const now = new Date().toISOString();
-    ctx.state.status = "running";
-    ctx.state.createdAt = now;
-    ctx.state.startedAt = now;
-    ctx.state.updatedAt = now;
-    ctx.state.title = document.title;
-    ctx.state.committeeName = deriveCommitteeName(document.title);
-    setPanelNotice(ctx, "중간 저장을 마치고 새 세션으로 계속 수집합니다.");
-    dispatchObserverConfig(ctx);
-    syncUserInterfaces(ctx);
+    // 자동 분할과 같은 절차: 저장 응답을 기다리는 동안 들어온 자막은 큐에 두고,
+    // 전환을 마친 뒤 새 세션에서 처리한다.
+    ctx.segmentRolloverInFlight = true;
+    const token = ++ctx.segmentRolloverToken;
+    clearRunningPersistTimer(ctx);
+    let switched = false;
+    try {
+      const result = await saveCurrentSessionSnapshotUnlocked(ctx);
+      if (
+        !result.saved ||
+        token !== ctx.segmentRolloverToken ||
+        ctx.state.status !== "running"
+      ) {
+        return;
+      }
+
+      const previousSessionId = ctx.state.sessionId;
+      ctx.liveCaptureLedger = resetLiveCaptureLedgerForNewSegment(
+        ctx.liveCaptureLedger,
+        ctx.state.confirmedCompact,
+      );
+      ctx.state = buildDetachedRunningSessionState(ctx.state, {
+        sourceUrl: window.location.href,
+        title: document.title,
+        committeeName: deriveCommitteeName(document.title),
+        nowIso: new Date().toISOString(),
+      });
+      switched = true;
+      ctx.lastStoppedHistoryTarget = null;
+      ctx.lastSegmentCapacityWarningReason = null;
+      clearAutoStartCooldown(isTopFrame);
+      setPersistabilityState(
+        ctx,
+        getLivePreviewText(ctx).trim() ? "preview_only" : "idle",
+      );
+      setPanelNotice(ctx, "중간 저장을 마치고 새 세션으로 계속 수집합니다.");
+      await transferCaptureOwnership(ctx, previousSessionId);
+    } finally {
+      if (token === ctx.segmentRolloverToken) {
+        ctx.segmentRolloverInFlight = false;
+        if (!switched) {
+          scheduleRunningPersist(ctx);
+        }
+        flushQueuedSegmentRolloverEvent(ctx);
+      }
+      syncUserInterfaces(ctx);
+    }
   });
 }
 
@@ -175,16 +248,26 @@ export async function highlightLatestCommittedEntry(
     return;
   }
 
-  const now = new Date().toISOString();
-  ctx.state = {
-    ...ctx.state,
-    updatedAt: now,
-    entries: ctx.state.entries.map((entry) =>
-      entry.id === latestEntry.id
-        ? { ...cloneEntry(entry), highlighted: true }
-        : entry,
-    ),
-  };
+  if (isStoredStoppedSession(ctx)) {
+    try {
+      const response = await sendRuntimeMessage({
+        type: "HIGHLIGHT_SESSION_ENTRY",
+        sessionId: ctx.state.sessionId,
+        entryId: latestEntry.id,
+      });
+      if (!response.ok) {
+        throw new Error(response.error);
+      }
+      ctx.state = withHighlightedEntry(ctx, latestEntry.id);
+      setPanelNotice(ctx, "최신 확정 자막을 중요 표시했습니다.");
+    } catch (error) {
+      reportRuntimeError(ctx, "중요 표시 저장에 실패했습니다.", error);
+    }
+    syncUserInterfaces(ctx);
+    return;
+  }
+
+  ctx.state = withHighlightedEntry(ctx, latestEntry.id);
   setPanelNotice(ctx, "최신 확정 자막을 중요 표시했습니다.");
 
   if (ctx.state.status === "running") {
@@ -218,21 +301,31 @@ export async function exportCurrentSessionUnlocked(
   ctx: RuntimeCoreContext,
   format: ExportFormat,
 ): Promise<void> {
-  const record = buildVisibleSessionRecord(
-    ctx,
-    ctx.state.status === "running" ? "running" : "stopped",
-  );
-  if (!record.entries.length) {
+  if (!ctx.state.entries.length) {
     setPanelNotice(ctx, "먼저 자막을 모은 뒤 파일로 저장하세요.");
     syncUserInterfaces(ctx);
     return;
   }
 
-  const saved = await persistSessionRecord(ctx, record);
-  ctx.state = applyPersistSuccess(ctx.state, saved.updatedAt);
+  const sessionId = ctx.state.sessionId;
+  if (!isStoredStoppedSession(ctx)) {
+    const saved = await persistSessionRecord(
+      ctx,
+      buildVisibleSessionRecord(
+        ctx,
+        ctx.state.status === "running" ? "running" : "stopped",
+      ),
+    );
+    if (ctx.failedStoppedSessionGuard.record?.id === saved.id) {
+      ctx.failedStoppedSessionGuard = clearFailedStoppedSessionGuard();
+    }
+    if (saved.id === ctx.state.sessionId) {
+      ctx.state = applyPersistSuccess(ctx.state, saved.updatedAt);
+    }
+  }
   const response = await sendRuntimeMessage({
     type: "DOWNLOAD_SESSION_EXPORT",
-    sessionId: record.id,
+    sessionId,
     format,
     filenamePattern: ctx.settings.filenamePattern,
     txtExportTimestampsEnabled: ctx.settings.txtExportTimestampsEnabled,

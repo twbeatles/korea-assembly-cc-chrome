@@ -27,8 +27,8 @@ export interface ChunkedSessionMetadataRecord extends Omit<
   entryChunkDigests?: string[];
 }
 
-function hashText(value: string): string {
-  let hash = 2166136261;
+function hashText(value: string, seed: number): string {
+  let hash = seed;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);
     hash = Math.imul(hash, 16777619);
@@ -36,26 +36,23 @@ function hashText(value: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-function buildChunkDigest(entries: SubtitleEntry[]): string {
-  return hashText(
-    entries
-      .map((entry) =>
-        [
-          entry.id,
-          entry.text,
-          entry.timestamp,
-          entry.startTime,
-          entry.endTime,
-          entry.sourceSelector ?? "",
-          (entry.sourceFramePath ?? []).join("."),
-          entry.sourceNodeKey ?? "",
-          entry.speakerColor ?? "",
-          entry.speakerChannel ?? "",
-          entry.speakerChanged ? "1" : "0",
-        ].join("|"),
-      )
-      .join("\n"),
+function serializeEntry(entry: SubtitleEntry): string {
+  const fields = entry as unknown as Record<string, unknown>;
+  return JSON.stringify(
+    Object.keys(fields)
+      .toSorted()
+      .filter((key) => fields[key] !== undefined)
+      .map((key) => [key, fields[key]]),
   );
+}
+
+/**
+ * digest 가 같으면 chunk 쓰기를 생략하므로 저장되는 모든 필드를 포함해야 한다.
+ * 필드를 직접 나열하지 않아 SubtitleEntry 에 필드가 늘어도 변경을 놓치지 않는다.
+ */
+function buildChunkDigest(entries: SubtitleEntry[]): string {
+  const serialized = entries.map(serializeEntry).join("\n");
+  return `v2:${serialized.length.toString(16)}:${hashText(serialized, 2166136261)}${hashText(serialized, 3735928559)}`;
 }
 
 export function buildSessionEntryChunkKey(

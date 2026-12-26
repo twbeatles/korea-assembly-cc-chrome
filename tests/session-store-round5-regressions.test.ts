@@ -1,5 +1,5 @@
 /**
- * 감사 Round 5 회귀 테스트 (PROJECT_AUDIT.md ISSUE-002·003·005·006).
+ * 감사 Round 5 회귀 테스트 (docs/audits/PROJECT_AUDIT.md 의 당시 ISSUE-002·003·005·006).
  */
 import { vi } from "vitest";
 import type { SessionRecord } from "../src/core/subtitle-models";

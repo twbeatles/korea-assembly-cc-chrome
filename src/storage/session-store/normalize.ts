@@ -135,6 +135,18 @@ export function normalizeEntries(entries: SubtitleEntry[]): SubtitleEntry[] {
   return sanitizeEntriesForStorage(entries);
 }
 
+function sanitizeCaptureRevision(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function sanitizeRemovedEntryIds(value: unknown): string[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === "string" && id !== "")
+    : undefined;
+}
+
 export function normalizeSessionRecord(
   session: StoredSessionRecord,
   options: {
@@ -182,6 +194,8 @@ export function normalizeSessionRecord(
   const lineageId = resolveSessionLineageId(sessionId, session.lineageId);
   const segmentNumber = resolveSessionSegmentNumber(session.segmentNumber);
   const endedAt = status === "running" ? null : (session.endedAt ?? updatedAt);
+  const captureRevision = sanitizeCaptureRevision(session.captureRevision);
+  const removedEntryIds = sanitizeRemovedEntryIds(session.removedEntryIds);
 
   return {
     id: sessionId,
@@ -209,6 +223,8 @@ export function normalizeSessionRecord(
     qualityStats,
     lineageId,
     segmentNumber,
+    ...(captureRevision !== undefined ? { captureRevision } : {}),
+    ...(removedEntryIds !== undefined ? { removedEntryIds } : {}),
     entries,
   };
 }
@@ -296,17 +312,69 @@ export function isStructuralEntryPatch(
   });
 }
 
+/**
+ * 사용자가 자막 구성을 바꾼 기록에 수집 스냅샷을 합친다. 저장된 구성을 유지하고,
+ * 삭제한 적이 없는 새 수집 자막만 뒤에 붙인다.
+ */
+function mergeCaptureIntoEditedStructure(
+  captureEntries: SubtitleEntry[],
+  storedEntries: SubtitleEntry[],
+  removedEntryIds: string[],
+): SubtitleEntry[] {
+  const captureById = new Map(captureEntries.map((entry) => [entry.id, entry]));
+  const knownIds = new Set([
+    ...storedEntries.map((entry) => entry.id),
+    ...removedEntryIds,
+  ]);
+  return [
+    ...storedEntries.map((entry) => captureById.get(entry.id) ?? entry),
+    ...captureEntries.filter((entry) => !knownIds.has(entry.id)),
+  ].map(cloneEntry);
+}
+
+/** 저장본보다 먼저 만들어진 수집 스냅샷(늦은 재전송 등)인지 판정한다. */
+export function isStaleCaptureSnapshot(
+  snapshot: Pick<SessionRecord, "captureRevision">,
+  stored: Pick<SessionRecord, "captureRevision"> | undefined,
+): boolean {
+  return (
+    snapshot.captureRevision !== undefined &&
+    stored?.captureRevision !== undefined &&
+    snapshot.captureRevision < stored.captureRevision
+  );
+}
+
 export function mergeCaptureSnapshotWithStoredEdits(
   record: SessionRecord,
   existingRecord?: SessionRecord,
 ): SessionRecord {
   const withMetadata = mergeEditableSessionMetadata(record, existingRecord);
-  const entries = mergeCaptureEntriesWithUserEdits(
+  const mergedEntries = mergeCaptureEntriesWithUserEdits(
     record.entries,
     existingRecord?.entries,
   );
+  const storedRemovedIds = existingRecord?.removedEntryIds;
+  const entries =
+    existingRecord && storedRemovedIds
+      ? mergeCaptureIntoEditedStructure(
+          mergedEntries,
+          existingRecord.entries,
+          storedRemovedIds,
+        )
+      : mergedEntries;
+  const removedEntryIds =
+    storedRemovedIds || record.removedEntryIds
+      ? [
+          ...new Set([
+            ...(storedRemovedIds ?? []),
+            ...(record.removedEntryIds ?? []),
+          ]),
+        ]
+      : undefined;
   return {
     ...withMetadata,
+    captureRevision: record.captureRevision ?? existingRecord?.captureRevision,
+    removedEntryIds,
     entries,
     subtitleCount: entries.length,
     charCount: getSessionCharCount(entries),
@@ -359,6 +427,25 @@ export function applySessionMetadataPatch(
   );
 }
 
+function resolveRemovedEntryIds(
+  record: SessionRecord,
+  nextEntries: SubtitleEntry[],
+): string[] | undefined {
+  if (
+    !record.removedEntryIds &&
+    !isStructuralEntryPatch(record.entries, nextEntries)
+  ) {
+    return undefined;
+  }
+  const nextIds = new Set(nextEntries.map((entry) => entry.id));
+  return [
+    ...new Set([
+      ...(record.removedEntryIds ?? []),
+      ...record.entries.map((entry) => entry.id),
+    ]),
+  ].filter((id) => !nextIds.has(id));
+}
+
 export function applySessionContentPatch(
   record: SessionRecord,
   patch: SessionContentPatch,
@@ -372,6 +459,7 @@ export function applySessionContentPatch(
     {
       ...record,
       entries,
+      removedEntryIds: resolveRemovedEntryIds(record, entries),
       tags:
         patch.tags !== undefined
           ? sanitizeStringList(patch.tags)

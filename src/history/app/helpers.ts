@@ -190,12 +190,8 @@ export function estimateSessionExportBytes(
     ),
     getUtf8ByteLength(exportSrt(normalized, { includeSpeaker })),
     getUtf8ByteLength(exportVtt(normalized, { includeSpeaker })),
-    // JSON 은 항상 발언자 메타를 포함하므로 원본 세션 기준
-    getUtf8ByteLength(
-      exportJson(
-        normalizeSessionForExport(session, { stripSpeakerMetadata: false }),
-      ),
-    ),
+    // JSON 은 저장된 자막을 그대로 내보낸다.
+    getUtf8ByteLength(exportJson(session)),
   );
 }
 

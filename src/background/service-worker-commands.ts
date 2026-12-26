@@ -190,6 +190,10 @@ export interface BackgroundCommandDependencies {
   persistSessionRecord: (
     record: SessionRecord,
   ) => Promise<{ updatedAt: string }>;
+  highlightSessionEntry: (
+    sessionId: string,
+    entryId: string,
+  ) => Promise<{ updatedAt: string }>;
   deleteSessionRecord: (sessionId: string) => Promise<void>;
   loadSessionRecord: (sessionId: string) => Promise<SessionRecord | undefined>;
   exportSessionRecordData: (
@@ -231,6 +235,7 @@ export function isBackgroundCommandMessage(
     type === "GET_FRAME_FORWARD_NONCE" ||
     type === "QUEUE_EXIT_PERSIST_RECORD" ||
     type === "PERSIST_SESSION_RECORD" ||
+    type === "HIGHLIGHT_SESSION_ENTRY" ||
     type === "DELETE_SESSION_RECORD" ||
     type === "DOWNLOAD_REQUEST" ||
     type === "DOWNLOAD_SESSION_EXPORT" ||
@@ -335,6 +340,24 @@ export async function handleBackgroundCommand(
       const saved = await dependencies.persistSessionRecord(message.record);
       return { ok: true, updatedAt: saved.updatedAt };
     }
+    case "HIGHLIGHT_SESSION_ENTRY": {
+      if (
+        typeof message.sessionId !== "string" ||
+        !message.sessionId.trim() ||
+        typeof message.entryId !== "string" ||
+        !message.entryId
+      ) {
+        return {
+          ok: false,
+          error: "중요 표시할 자막 정보가 올바르지 않습니다.",
+        };
+      }
+      const saved = await dependencies.highlightSessionEntry(
+        message.sessionId,
+        message.entryId,
+      );
+      return { ok: true, updatedAt: saved.updatedAt };
+    }
     case "DELETE_SESSION_RECORD":
       if (typeof message.sessionId !== "string" || !message.sessionId.trim()) {
         return { ok: false, error: "삭제할 세션 id가 올바르지 않습니다." };
@@ -361,7 +384,11 @@ export async function handleBackgroundCommand(
     case "DOWNLOAD_SESSION_EXPORT": {
       const session = await dependencies.loadSessionRecord(message.sessionId);
       if (!session) {
-        return { ok: false, error: "내보낼 기록을 찾지 못했습니다." };
+        return {
+          ok: false,
+          error:
+            "내보낼 기록을 찾지 못했습니다. 삭제한 기록이라면 중계 화면 패널의 '지금 저장'으로 다시 저장할 수 있습니다.",
+        };
       }
 
       // 전체 선택처럼 선택 수가 많아도 O(n)으로 거르도록 Set 을 쓴다.

@@ -17,6 +17,7 @@ export {
   updateSessionMetadata,
   updateSessionLineageMetadata,
   updateSessionContent,
+  highlightSessionEntry,
   loadSession,
   loadSessionsByIds,
   getSessionLibraryOverview,

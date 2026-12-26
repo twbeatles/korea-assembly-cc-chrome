@@ -48,3 +48,17 @@ export function buildRolledOverRunningSessionState(
 
   return nextState;
 }
+
+/**
+ * `중간 저장 후 새 세션`의 다음 상태. 화면에 남은 줄을 다시 저장하지 않도록 자동 분할과
+ * 같은 이력을 이어받되, 기록은 별도 회의(lineage)로 시작한다.
+ */
+export function buildDetachedRunningSessionState(
+  currentState: SessionState,
+  options: BuildRolledOverRunningSessionStateOptions,
+): SessionState {
+  const nextState = buildRolledOverRunningSessionState(currentState, options);
+  nextState.lineageId = nextState.sessionId;
+  nextState.segmentNumber = 1;
+  return nextState;
+}

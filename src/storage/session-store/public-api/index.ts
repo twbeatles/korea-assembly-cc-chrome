@@ -8,6 +8,7 @@ export {
   updateSessionMetadata,
   updateSessionLineageMetadata,
   updateSessionContent,
+  highlightSessionEntry,
 } from "./mutations";
 export { loadSession, loadSessionsByIds } from "../load-session";
 export { buildSessionLineageSummaries } from "../lineage-helpers";

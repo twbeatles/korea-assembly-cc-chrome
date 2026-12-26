@@ -184,6 +184,11 @@ export type BackgroundCommandMessage =
       record: SessionRecord;
     }
   | {
+      type: "HIGHLIGHT_SESSION_ENTRY";
+      sessionId: string;
+      entryId: string;
+    }
+  | {
       type: "DELETE_SESSION_RECORD";
       sessionId: string;
     }

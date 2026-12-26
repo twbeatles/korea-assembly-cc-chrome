@@ -1,5 +1,5 @@
 import {
-  cloneSessionRecord,
+  cloneSessionRecordForBackup,
   type SessionRecord,
 } from "../../core/subtitle-models";
 import {
@@ -122,7 +122,7 @@ export async function stringifySessionBackupBundleIncrementally(
       currentByteLength = appendBackupChunk(
         chunks,
         currentByteLength,
-        `${sessionCount > 0 ? "," : ""}${JSON.stringify(cloneSessionRecord(session))}`,
+        `${sessionCount > 0 ? "," : ""}${JSON.stringify(cloneSessionRecordForBackup(session))}`,
       );
       sessionCount += 1;
       onProgress?.(sessionCount, total);
@@ -238,7 +238,7 @@ export async function stringifySessionBackupBundlePartsIncrementally(
       sessionJsons.push({
         id: session.id,
         title: session.title,
-        json: JSON.stringify(cloneSessionRecord(session)),
+        json: JSON.stringify(cloneSessionRecordForBackup(session)),
       });
       onProgress?.(sessionJsons.length, total);
     }

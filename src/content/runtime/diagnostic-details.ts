@@ -132,7 +132,7 @@ export function buildExportEstimateDiagnostics(
     ),
     srtBytes: getUtf8ByteLength(exportSrt(normalized)),
     vttBytes: getUtf8ByteLength(exportVtt(normalized)),
-    jsonBytes: getUtf8ByteLength(exportJson(normalized)),
+    jsonBytes: getUtf8ByteLength(exportJson(prepared)),
     txtIncludesTimestamps: settings.txtExportTimestampsEnabled,
   };
   lastExportEstimateCacheKey = cacheKey;

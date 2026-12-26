@@ -78,6 +78,8 @@ export interface RuntimeCoreContext {
   drainingEventsForStop: boolean;
   queuedSegmentRolloverEvents: ObserverBridgeEvent[];
   segmentRolloverToken: number;
+  /** 저장용 스냅샷 번호. 저장소가 늦게 도착한 이전 스냅샷을 구분한다. */
+  captureRevision: number;
   segmentRolloverEventsDroppedTotal: number;
   fallbackCommitCandidate: FallbackCommitCandidate | null;
   fallbackCommitTimer: number | null;
@@ -160,6 +162,7 @@ export function createRuntimeCoreContext(): RuntimeCoreContext {
     drainingEventsForStop: false,
     queuedSegmentRolloverEvents: [],
     segmentRolloverToken: 0,
+    captureRevision: 0,
     segmentRolloverEventsDroppedTotal: 0,
     fallbackCommitCandidate: null,
     fallbackCommitTimer: null,

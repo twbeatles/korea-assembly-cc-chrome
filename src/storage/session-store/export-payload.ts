@@ -49,19 +49,19 @@ export function createSessionExportPayload(
   const rangedEntries = filterEntriesByTimeRange(sourceEntries, timeRange);
   const baseSession =
     entries || timeRange ? withSessionEntries(session, rangedEntries) : session;
-  // json: 복원용으로 발언자 메타 항상 유지.
-  // 그 외 형식: 옵션 off 시 channel/color 메타 strip (본문 접두·표 칸은 includeSpeaker 로 제어).
-  const stripSpeakerMetadata =
-    format === "json" ? false : !txtExportSpeakerEnabled;
-  const normalized = normalizeSessionForExport(
-    normalizeSessionRecord(baseSession, {
-      preserveTimestamps: true,
-      forceStatus: baseSession.status,
-    }),
-    {
-      stripSpeakerMetadata,
-    },
-  );
+  const record = normalizeSessionRecord(baseSession, {
+    preserveTimestamps: true,
+    forceStatus: baseSession.status,
+  });
+  // json: 복원용이므로 저장된 자막을 그대로 쓴다(반복 정리·발언자 메타 제거 없음).
+  // 그 외 형식: 이월 중복을 정리하고, 옵션 off 시 channel/color 메타를 뺀다
+  // (본문 접두·표 칸은 includeSpeaker 로 제어).
+  const normalized =
+    format === "json"
+      ? record
+      : normalizeSessionForExport(record, {
+          stripSpeakerMetadata: !txtExportSpeakerEnabled,
+        });
 
   const buildFilename = (): string => {
     const filename = buildExportFilename(normalized, format, filenamePattern);

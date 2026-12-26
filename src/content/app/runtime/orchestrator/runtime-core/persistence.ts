@@ -35,6 +35,7 @@ import type { RuntimeCoreContext } from "./context";
 import { clearRunningPersistTimer } from "./timers";
 import { reportRuntimeError, setPanelNotice } from "./notices";
 import { syncUserInterfaces } from "./panel-status";
+import { drainQueuedEventsIntoCurrentSession } from "./capture-events";
 import {
   buildPreparedSessionRecord,
   canPersistCurrentRunningState,
@@ -291,6 +292,10 @@ export function persistStoppedSnapshotForPageExit(
     return;
   }
 
+  if (ctx.segmentRolloverInFlight || ctx.queuedSegmentRolloverEvents.length) {
+    // 전환 저장을 기다리던 자막은 메모리 큐에만 있으므로 종료 스냅샷에 먼저 넣는다.
+    drainQueuedEventsIntoCurrentSession(ctx, now);
+  }
   clearRunningPersistTimer(ctx);
   const record = buildPreparedSessionRecord(ctx, "stopped", now);
   if (!record.entries.length) {
@@ -368,7 +373,16 @@ export function scheduleRunningPersist(
     return;
   }
 
-  ctx.persistTimer = scheduleRunningPersistTimer({
+  // 저장 응답을 기다리는 동안 새로 예약된 타이머와 대기 상태는 건드리지 않는다.
+  const releaseOwnTimer = (): void => {
+    if (ctx.persistTimer !== timerId) {
+      return;
+    }
+    ctx.persistTimer = null;
+    ctx.pendingRunningPersistSince = null;
+    ctx.pendingRunningPersistTrigger = null;
+  };
+  const timerId = scheduleRunningPersistTimer({
     currentTimer: ctx.persistTimer,
     delayMs,
     shouldSchedule: true,
@@ -380,17 +394,17 @@ export function scheduleRunningPersist(
     }),
     persistRecord: (record) => persistSessionRecord(ctx, record),
     onPersisted: (saved) => {
-      ctx.persistTimer = null;
-      ctx.pendingRunningPersistSince = null;
-      ctx.pendingRunningPersistTrigger = null;
-      ctx.state = applyPersistSuccess(ctx.state, saved.updatedAt);
+      releaseOwnTimer();
+      // 응답이 오기 전에 다음 세그먼트나 새 세션으로 넘어갔을 수 있다.
+      if (saved.id === ctx.state.sessionId) {
+        ctx.state = applyPersistSuccess(ctx.state, saved.updatedAt);
+      }
       syncUserInterfaces(ctx);
     },
     onError: (error) => {
-      ctx.persistTimer = null;
-      ctx.pendingRunningPersistSince = null;
-      ctx.pendingRunningPersistTrigger = null;
+      releaseOwnTimer();
       reportRuntimeError(ctx, "수집 중 세션 저장에 실패했습니다.", error);
     },
   });
+  ctx.persistTimer = timerId;
 }

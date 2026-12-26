@@ -44,17 +44,28 @@ export function buildVisibleOutputEntries(
   return buildVisibleOutputEntriesFromEntries(ctx.state.entries);
 }
 
+function stampCaptureRevision(
+  ctx: RuntimeCoreContext,
+  record: SessionRecord,
+): SessionRecord {
+  ctx.captureRevision += 1;
+  return { ...record, captureRevision: ctx.captureRevision };
+}
+
 export function buildVisibleSessionRecord(
   ctx: RuntimeCoreContext,
   persistedStatus: "running" | "saved" | "stopped",
   now = Date.now(),
 ): SessionRecord {
-  return buildVisibleSessionRecordFromState(
-    ctx.state,
-    ctx.settings,
-    persistedStatus,
-    getLivePreviewText(ctx),
-    now,
+  return stampCaptureRevision(
+    ctx,
+    buildVisibleSessionRecordFromState(
+      ctx.state,
+      ctx.settings,
+      persistedStatus,
+      getLivePreviewText(ctx),
+      now,
+    ),
   );
 }
 
@@ -63,11 +74,14 @@ export function buildPreparedSessionRecord(
   persistedStatus: "running" | "saved" | "stopped",
   now = Date.now(),
 ): SessionRecord {
-  return buildPreparedSessionRecordFromState(
-    ctx.state,
-    ctx.settings,
-    persistedStatus,
-    now,
+  return stampCaptureRevision(
+    ctx,
+    buildPreparedSessionRecordFromState(
+      ctx.state,
+      ctx.settings,
+      persistedStatus,
+      now,
+    ),
   );
 }
 

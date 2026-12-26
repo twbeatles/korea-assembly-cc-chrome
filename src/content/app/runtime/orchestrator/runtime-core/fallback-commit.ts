@@ -33,6 +33,8 @@ import { scheduleRunningPersist } from "./persistence";
 import { rollOverRunningSessionSegment } from "./session-lifecycle";
 import { maybeEmitSegmentCapacityWarning } from "./session-commands";
 
+const FALLBACK_COMMIT_ROLLOVER_RETRY_MS = 100;
+
 /** fallback 텍스트 안정 관측 후 commit (단일 책임: fallback 확정). */
 export function clearFallbackCommitCandidate(
   ctx: RuntimeCoreContext,
@@ -86,6 +88,16 @@ export function commitFallbackCandidate(
     candidate.token !== token ||
     ctx.state.status !== "running"
   ) {
+    return false;
+  }
+
+  if (ctx.segmentRolloverInFlight) {
+    // 전환 중에 확정하면 곧 교체될 세션 상태에만 남는다. 전환 뒤로 미룬다.
+    clearFallbackCommitTimer(ctx);
+    ctx.fallbackCommitTimer = window.setTimeout(() => {
+      ctx.fallbackCommitTimer = null;
+      commitFallbackCandidate(ctx, token, Date.now());
+    }, FALLBACK_COMMIT_ROLLOVER_RETRY_MS);
     return false;
   }
 
@@ -206,6 +218,19 @@ export function observeFallbackCommitCandidate(
 
   scheduleFallbackCommitCandidate(ctx, ctx.fallbackCommitCandidate);
   return false;
+}
+
+/** 안정 관측을 마쳤지만 세그먼트 전환 때문에 미뤄 둔 후보인지 판정한다. */
+export function isFallbackCommitOverdue(
+  ctx: RuntimeCoreContext,
+  now = Date.now(),
+): boolean {
+  const candidate = ctx.fallbackCommitCandidate;
+  return (
+    candidate !== null &&
+    (now - candidate.firstSeenAt >= FALLBACK_COMMIT_STABLE_MS ||
+      now - candidate.pendingSince >= FALLBACK_COMMIT_MAX_WAIT_MS)
+  );
 }
 
 /**

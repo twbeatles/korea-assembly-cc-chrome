@@ -2,9 +2,9 @@
 
 이 문서는 Chrome 확장(`korea-assembly-cc-chrome`, 이 저장소)과 데스크톱 앱(`korea-assembly-cc`, PySide6 + Selenium)의 자막 수집 알고리즘을 대조한 결과, 2026-10-22 국회 의사중계 사이트 실측, 양쪽에 반영한 수정, 앞으로 두 저장소를 같이 유지하는 방법을 정리합니다.
 
-- 공유 계약: [`parity/`](parity/README.md) (두 저장소에 같은 사본)
+- 공유 계약: [`parity/`](../../parity/README.md) (두 저장소에 같은 사본)
 - 데스크톱 측 대응 문서: `korea-assembly-cc/docs/CHROME_EXTENSION_PARITY.md`
-- 이전 사이트 실측: [`SITE_COMPATIBILITY_REVIEW_2026-09-17.md`](SITE_COMPATIBILITY_REVIEW_2026-09-17.md)
+- 이전 사이트 실측: [`docs/reference/SITE_COMPATIBILITY_REVIEW_2026-09-17.md`](SITE_COMPATIBILITY_REVIEW_2026-09-17.md)
 
 ## 1. 두 저장소를 잇는 방식
 
@@ -121,7 +121,7 @@
 
 ## 5.1 2026-11-16 데스크톱 감사 후속 (양쪽 동시 적용)
 
-데스크톱 `PROJECT_AUDIT.md` ISSUE-001·002 에서 찾은 fallback 게이트 결함이 이 저장소에도 같은 구조로 있었습니다.
+데스크톱 `docs/audits/PROJECT_AUDIT.md` ISSUE-001·002 에서 찾은 fallback 게이트 결함이 이 저장소에도 같은 구조로 있었습니다.
 
 - **reset 경계 유실**: 화면 clear(`subtitle:reset`) 직전 400ms 안에 갱신된 텍스트는 대기 후보에만 있었고, 다음 update 가 pending reset 을 취소한 뒤 새 raw 로 후보를 덮어써 commit 없이 사라졌습니다. → `subtitle:reset` 수신 즉시와 reset 타이머 적용 직전에 `flushFallbackCommitCandidate` 로 확정합니다(parity `commitPendingFallbackOnReset`).
 - **최대 대기 없음**: raw 가 400ms 이상 멈추지 않으면 commit 이 무기한 밀렸습니다. → 순수 함수 `decideFallbackCommit`(`src/core/subtitle-pipeline/fallback-commit-gate.ts`)가 후보 교체 뒤에도 `pendingSince` 를 유지하고 `fallbackCommitMaxWaitMs=2000` 이 지나면 commit 합니다.
@@ -149,8 +149,18 @@
 - 공유 계약: `capture-contract.json` `unconfirmed.pendingRowsFallbackWaitMs`, `pipeline-vectors.json` `unconfirmedFallbackGate`.
 - 회귀: `tests/unconfirmed-start-duplicate.test.ts`, `tests/unconfirmed-fallback.test.ts`, `tests/parity-contract.test.ts`.
 
+## 5.4 새 줄로 나온 반복 발언 (2026-12-26, Chrome 을 데스크톱 규칙에 맞춤)
+
+감사 Round 6 ISSUE-003. 앞서 나온 문장이 새 `stxt{N}` 줄로 다시 나오면 Chrome 이 과거 기록 전체와 비교해 중복으로 버렸습니다.
+
+- **원인**: 데스크톱 `pipeline_state.py` 는 구조화 수집이 이어지는 동안 새 key 의 줄을 별도 발언으로 보고 빈 baseline 으로 비교합니다. Chrome 은 모든 새 줄을 전체 이력과 비교했습니다. 추출 함수 자체는 같아서 기존 벡터로는 드러나지 않았습니다.
+- **수정**: `capture-events.ts` 가 데스크톱과 같은 규칙을 씁니다. 첫 묶음과 fallback 직후에는 계속 전체 이력과 비교합니다.
+- **reset 보호**: 화면이 비었다가 같은 줄이 다시 나오면 양쪽 모두 key 와 본문으로 기존 entry 를 찾아 연결합니다. Chrome `findReobservedRowEntry`, 데스크톱 `entry_policy.find_reobserved_row_entry` (계약 `pipeline.linkReobservedRowsAfterReset`).
+- 공유 계약: `capture-contract.json` `pipeline.newStableRowIsSeparateUtterance`.
+- 회귀: `tests/audit-round6-regressions.test.ts` 의 ISSUE-003 묶음. 계약 값도 여기서 대조합니다.
+
 ## 6. 후속 후보
 
 - `mhwa0`/`mhwa1` 화자 전환 클래스를 speaker change 신호로 쓰기 (양쪽 동시 적용, 벡터 추가 필요).
-- AI 자막(화자분리 없음) 모드는 최신 줄이 다음 segment 전까지 미확정이므로, 중지 직전 마지막 줄은 Chrome 에서 저장되지 않습니다. 사이트 동작이라 필터 예외를 둘지는 실중계 스모크(`LIVE_CAPTURE_SMOKE_CHECKLIST.md`)로 판단합니다.
+- AI 자막(화자분리 없음) 모드는 최신 줄이 다음 segment 전까지 미확정이므로, 중지 직전 마지막 줄은 Chrome 에서 저장되지 않습니다. 사이트 동작이라 필터 예외를 둘지는 실중계 스모크(`docs/testing/LIVE_CAPTURE_SMOKE_CHECKLIST.md`)로 판단합니다.
 - 렌더된 DOM 실측(브라우저 연결 시)으로 §2.2 표를 재확인합니다.
