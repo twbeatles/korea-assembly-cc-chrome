@@ -398,6 +398,28 @@ try {
     committedTexts,
   );
   assert.equal(await historyPage.locator(".session-item").count(), 3);
+  const downloadCountBeforeRange = await historyPage.evaluate(
+    async () => (await chrome.downloads.search({})).length,
+  );
+  await historyPage
+    .getByText("시간 범위 · 선택 항목만 내보내기", { exact: true })
+    .click();
+  await historyPage
+    .getByLabel("시작 시각", { exact: true })
+    .fill("2099-01-01T00:01");
+  await historyPage
+    .getByRole("button", { name: "텍스트(TXT)", exact: true })
+    .click();
+  await historyPage
+    .getByText(/지정한 시간 범위에 해당하는 자막이 없습니다/)
+    .waitFor();
+  assert.equal(
+    await historyPage.evaluate(
+      async () => (await chrome.downloads.search({})).length,
+    ),
+    downloadCountBeforeRange,
+  );
+  await historyPage.getByRole("button", { name: "시간 범위 지우기" }).click();
   await historyPage
     .getByRole("button", { name: "기록(JSON)", exact: true })
     .click();

@@ -2,6 +2,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -11,6 +12,7 @@ import { SESSION_LIBRARY_REVISION_STORAGE_KEY } from "../src/shared/constants";
 import type { SessionRecord, SubtitleEntry } from "../src/core/subtitle-models";
 import { SESSION_LIBRARY_TRANSFER_LIMIT_BYTES } from "../src/storage/session-backup";
 import type { SessionContentPatch } from "../src/storage/types";
+import { useHistoryTransfer } from "../src/history/app/hooks/useHistoryTransfer";
 
 const chromeApiMocks = vi.hoisted(() => ({
   createTab: vi.fn(),
@@ -568,26 +570,33 @@ describe("history app", () => {
   });
 
   it("does not download an empty file when the time range matches nothing", async () => {
+    const session = buildSession();
+    const setMessage = vi.fn();
+    const { result } = renderHook(() =>
+      useHistoryTransfer({
+        selectedSession: session,
+        displaySession: session,
+        selectedLineageId: session.id,
+        availableLineageSessions: [session],
+        showingLineageView: false,
+        filenamePattern: "{date}_{committee}",
+        txtExportTimestampsEnabled: false,
+        txtExportSpeakerEnabled: false,
+        txtExportEntryNotesEnabled: false,
+        isBusy: () => false,
+        setMessage,
+        requestRefresh: vi.fn(),
+      }),
+    );
+    act(() => {
+      result.current.setExportTimeFrom("2099-01-01T00:01");
+    });
     await act(async () => {
-      render(<App />);
+      await result.current.handleExport("txt");
     });
-    await screen.findByRole("button", { name: "텍스트(TXT)" });
-    const from = screen.getByLabelText<HTMLInputElement>("시작 시각");
-    fireEvent.input(from, {
-      target: { value: "2099-01-01T00:01" },
-    });
-    expect(from.value).toBe("2099-01-01T00:01");
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: "시간 범위 지우기",
-      }).disabled,
-    ).toBe(false);
-    chromeApiMocks.sendRuntimeMessage.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "텍스트(TXT)" }));
-
-    expect(
-      await screen.findByText(/지정한 시간 범위에 해당하는 자막이 없습니다/),
-    ).toBeTruthy();
+    expect(setMessage).toHaveBeenCalledWith(
+      expect.stringContaining("지정한 시간 범위에 해당하는 자막이 없습니다"),
+    );
     expect(chromeApiMocks.sendRuntimeMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "DOWNLOAD_SESSION_EXPORT" }),
     );
