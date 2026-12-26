@@ -568,11 +568,20 @@ describe("history app", () => {
   });
 
   it("does not download an empty file when the time range matches nothing", async () => {
-    render(<App />);
-    await screen.findByRole("button", { name: "텍스트(TXT)" });
-    fireEvent.change(screen.getByLabelText("시작 시각"), {
-      target: { value: "2099-01-01T00:00:00" },
+    await act(async () => {
+      render(<App />);
     });
+    await screen.findByRole("button", { name: "텍스트(TXT)" });
+    const from = screen.getByLabelText<HTMLInputElement>("시작 시각");
+    fireEvent.input(from, {
+      target: { value: "2099-01-01T00:01" },
+    });
+    expect(from.value).toBe("2099-01-01T00:01");
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "시간 범위 지우기",
+      }).disabled,
+    ).toBe(false);
     chromeApiMocks.sendRuntimeMessage.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "텍스트(TXT)" }));
 
