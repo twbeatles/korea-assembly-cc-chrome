@@ -195,6 +195,7 @@ export function normalizeSessionRecord(
   const segmentNumber = resolveSessionSegmentNumber(session.segmentNumber);
   const endedAt = status === "running" ? null : (session.endedAt ?? updatedAt);
   const captureRevision = sanitizeCaptureRevision(session.captureRevision);
+  const captureUpdatedAt = session.captureUpdatedAt;
   const removedEntryIds = sanitizeRemovedEntryIds(session.removedEntryIds);
 
   return {
@@ -224,6 +225,9 @@ export function normalizeSessionRecord(
     lineageId,
     segmentNumber,
     ...(captureRevision !== undefined ? { captureRevision } : {}),
+    ...(captureUpdatedAt && Number.isFinite(Date.parse(captureUpdatedAt))
+      ? { captureUpdatedAt }
+      : {}),
     ...(removedEntryIds !== undefined ? { removedEntryIds } : {}),
     entries,
   };
@@ -374,6 +378,8 @@ export function mergeCaptureSnapshotWithStoredEdits(
   return {
     ...withMetadata,
     captureRevision: record.captureRevision ?? existingRecord?.captureRevision,
+    captureUpdatedAt:
+      record.captureUpdatedAt ?? existingRecord?.captureUpdatedAt,
     removedEntryIds,
     entries,
     subtitleCount: entries.length,
@@ -418,6 +424,7 @@ export function applySessionMetadataPatch(
       tags,
       category,
       speakerLabels,
+      captureUpdatedAt: record.captureUpdatedAt ?? record.updatedAt,
       updatedAt,
     },
     {
@@ -474,6 +481,7 @@ export function applySessionContentPatch(
           : (record.speakerLabels ?? {}),
       subtitleCount: entries.length,
       charCount: getSessionCharCount(entries),
+      captureUpdatedAt: record.captureUpdatedAt ?? record.updatedAt,
       updatedAt,
     },
     {

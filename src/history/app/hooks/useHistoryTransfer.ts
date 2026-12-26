@@ -24,11 +24,16 @@ import {
 } from "../../../storage/session-backup";
 import { getUtf8ByteLength } from "../../../shared/byte-size";
 import {
+  assembleBackupFragments,
+  parseBackupFragment,
+} from "../../../storage/backup-fragments";
+import {
   buildSessionLibraryBackupPartExports,
   importSessionRecords,
 } from "../../../storage/session-store";
 import { buildSessionImportMessage } from "../../history-view-state";
 import type {
+  LibraryBackupPartExports,
   SessionLongTaskKind,
   SessionLongTaskProgress,
 } from "../../../storage/types";
@@ -80,6 +85,15 @@ export function useHistoryTransfer({
 }: HistoryTransferDeps) {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const longTaskAbortControllerRef = useRef<AbortController | null>(null);
+  const pendingBackup = useRef<{
+    exports: LibraryBackupPartExports;
+    nextIndex: number;
+  } | null>(null);
+  const [resumeBackupAvailable, setResumeBackupAvailable] = useState(false);
+  const discardPendingBackup = (): void => {
+    pendingBackup.current = null;
+    setResumeBackupAvailable(false);
+  };
   const {
     longTask,
     beginLongTask,
@@ -317,6 +331,7 @@ export function useHistoryTransfer({
   };
 
   const handleBackupAll = async (): Promise<void> => {
+    if (isBusy() || longTaskAbortControllerRef.current) return;
     const controller = beginLongTask(
       "backup",
       "전체 JSON 백업을 준비하고 있습니다.",
@@ -324,17 +339,26 @@ export function useHistoryTransfer({
     longTaskAbortControllerRef.current = controller;
 
     try {
-      const partExports = await buildSessionLibraryBackupPartExports({
-        signal: controller.signal,
-        onProgress: updateLongTaskProgress,
-      });
+      const progress = pendingBackup.current ?? {
+        exports: await buildSessionLibraryBackupPartExports({
+          signal: controller.signal,
+          onProgress: updateLongTaskProgress,
+        }),
+        nextIndex: 0,
+      };
+      const partExports = progress.exports;
       if (!partExports.sessionCount) {
         setMessage("백업할 기록이 없습니다.");
         return;
       }
 
-      let completedParts = 0;
-      for (const [index, part] of partExports.parts.entries()) {
+      pendingBackup.current = progress;
+      for (
+        ;
+        progress.nextIndex < partExports.parts.length;
+        progress.nextIndex += 1
+      ) {
+        const part = partExports.parts[progress.nextIndex];
         updateLongTaskProgress({
           kind: "backup",
           phase: "download",
@@ -346,20 +370,24 @@ export function useHistoryTransfer({
               : `전체 JSON 백업 다운로드를 준비하고 있습니다. (${partExports.sessionCount} / ${partExports.sessionCount})`,
         });
         if (controller.signal.aborted) {
-          setMessage("전체 JSON 백업을 취소했습니다.");
-          return;
+          throw new DOMException("백업을 취소했습니다.", "AbortError");
         }
 
         try {
-          await downloadPageBlobExport(part.payload);
+          await downloadPageBlobExport(part.payload, {
+            waitForCompletion: true,
+            signal: controller.signal,
+          });
         } catch (error) {
+          if (isAbortError(error)) throw error;
+          setResumeBackupAvailable(true);
           setMessage(
             partExports.totalParts > 1
-              ? `전체 JSON 백업 ${completedParts}/${partExports.totalParts}개 파트를 저장했습니다. ${index + 1}번째 파트 저장에 실패했습니다: ${
+              ? `전체 JSON 백업 ${progress.nextIndex}/${partExports.totalParts}개 파트를 처리했습니다. ${part.part}번째 파트 저장에 실패했습니다: ${
                   error instanceof Error
                     ? error.message
                     : "다운로드를 시작하지 못했습니다."
-                } 남은 파트는 다시 시도해주세요.`
+                } 남은 백업 다운로드를 눌러 이어서 저장하세요.`
               : resolveDownloadErrorMessage(
                   error,
                   "전체 JSON 백업에 실패했습니다.",
@@ -368,9 +396,9 @@ export function useHistoryTransfer({
           );
           return;
         }
-        completedParts += 1;
       }
 
+      discardPendingBackup();
       setMessage(
         partExports.totalParts > 1
           ? `저장된 기록 ${partExports.sessionCount}건을 ${partExports.totalParts}개 파일로 나눠 JSON 백업을 시작했습니다.`
@@ -378,6 +406,7 @@ export function useHistoryTransfer({
       );
     } catch (error) {
       if (isAbortError(error)) {
+        discardPendingBackup();
         setMessage("전체 JSON 백업을 취소했습니다.");
         return;
       }
@@ -440,6 +469,7 @@ export function useHistoryTransfer({
     const records: StoredSessionRecord[] = [];
     const failedFiles: string[] = [];
     const splitInfos: ParsedBackupSplitInfo[] = [];
+    const fragments: NonNullable<ReturnType<typeof parseBackupFragment>>[] = [];
 
     try {
       for (const [index, file] of files.entries()) {
@@ -483,6 +513,12 @@ export function useHistoryTransfer({
         });
         try {
           const parsed = JSON.parse(fileText) as unknown;
+          const fragment = parseBackupFragment(parsed);
+          if (fragment) {
+            fragments.push(fragment);
+            splitInfos.push(fragment.split);
+            continue;
+          }
           const importPayload = parseSessionImportPayload(parsed);
           records.push(...importPayload.records);
           invalidCount += importPayload.invalidCount;
@@ -500,16 +536,25 @@ export function useHistoryTransfer({
         }
       }
 
+      const reassembled = assembleBackupFragments(fragments);
+      records.push(...reassembled.records);
       if (!records.length && invalidCount === 0) {
         setMessage(
-          failedFiles.length
-            ? `JSON 가져오기에 실패했습니다: ${failedFiles.join(", ")}`
-            : "가져올 기록이 없습니다.",
+          reassembled.failed.length
+            ? `대용량 기록을 가져오지 못했습니다. 같은 기록의 모든 파트를 선택하세요. ${reassembled.failed.join(", ")}`
+            : failedFiles.length
+              ? `JSON 가져오기에 실패했습니다: ${failedFiles.join(", ")}`
+              : "가져올 기록이 없습니다.",
         );
         return;
       }
 
       const suffixNotes: string[] = [];
+      if (reassembled.failed.length) {
+        suffixNotes.push(
+          `모든 파트가 확인되지 않은 대용량 기록은 건너뛰었습니다. ${reassembled.failed.join(", ")}.`,
+        );
+      }
       for (const group of summarizeBackupSplitGroups(splitInfos)) {
         if (!group.complete) {
           suffixNotes.push(
@@ -589,6 +634,8 @@ export function useHistoryTransfer({
     handleSplitLineageExport,
     handleCopy,
     handleBackupAll,
+    resumeBackupAvailable,
+    discardPendingBackup,
     handleImportClick,
     handleImportChange,
     handleCancelLongTask,

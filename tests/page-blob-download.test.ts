@@ -6,6 +6,37 @@ import {
 } from "../src/history/page-blob-download";
 
 describe("page blob download helper", () => {
+  it("rejects an interrupted backup part after Chrome has accepted its download", async () => {
+    let onChanged:
+      ((delta: chrome.downloads.DownloadDelta) => void) | undefined;
+    const chromeDownloads = {
+      download: (_options: unknown, callback: (id: number) => void) =>
+        callback(15),
+      onChanged: {
+        addListener: (listener: typeof onChanged) => {
+          onChanged = listener;
+        },
+        removeListener: vi.fn(),
+      },
+    } as unknown as typeof chrome.downloads;
+    const revokeObjectUrl = vi.fn();
+    const download = downloadPageBlobExport(
+      { filename: "backup.json", mimeType: "application/json", content: "{}" },
+      {
+        waitForCompletion: true,
+        chromeDownloads,
+        setTimeoutFn: vi.fn(() => 1),
+        createObjectUrl: () => "blob:part",
+        revokeObjectUrl,
+      },
+    );
+    const result =
+      expect(download).rejects.toThrow("다운로드가 중단되었습니다.");
+    expect(revokeObjectUrl).not.toHaveBeenCalled();
+    onChanged?.({ id: 15, state: { current: "interrupted" } });
+    await result;
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:part");
+  });
   it("downloads a page-created blob URL and revokes it when the download completes", async () => {
     const listeners: Array<(delta: chrome.downloads.DownloadDelta) => void> =
       [];

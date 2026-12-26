@@ -283,6 +283,42 @@ describe("persist recovery", () => {
     );
   });
 
+  it("keeps a newer durable snapshot when its enqueue overlaps an older cleanup", async () => {
+    const id = "cleanup-overlap";
+    const older = {
+      ...buildSession(id, "2026-03-10T09:00:05.000Z"),
+      captureRevision: 1,
+    };
+    // Simulate a clock adjustment. Capture revision still defines the order.
+    const newer = {
+      ...buildSession(id, "2026-03-10T09:00:02.000Z"),
+      captureRevision: 2,
+    };
+    await queueExitPersistRecord(older);
+    const remove = vi.mocked(chrome.storage.local.remove);
+    const removeOriginal = remove.getMockImplementation()!;
+    const removing = createDeferred<void>();
+    const release = createDeferred<void>();
+    remove.mockImplementationOnce(async (keys) => {
+      removing.resolve();
+      await release.promise;
+      await removeOriginal(keys, () => {});
+    });
+    const cleanup = clearQueuedExitPersistRecordsUpTo(id, older);
+    await removing.promise;
+    await queueExitPersistRecord(newer);
+    release.resolve();
+    await cleanup;
+    // Late retries of the older snapshot must not replace the new durable copy.
+    await queueExitPersistRecord(older);
+    resetPersistRecoveryMemoryForTests();
+    expect(
+      (await listQueuedExitPersistRecords())[0]?.record.captureRevision,
+    ).toBe(2);
+    await clearQueuedExitPersistRecordsUpTo(id, newer);
+    expect(await listQueuedExitPersistRecords()).toEqual([]);
+  });
+
   it("keeps both session ids when two queues write the index concurrently", async () => {
     await Promise.all([
       queueExitPersistRecord(

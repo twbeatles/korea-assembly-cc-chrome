@@ -7,6 +7,7 @@ import {
   saveSession,
   updateRunningSession,
   updateSessionMetadata,
+  updateSessionContent,
 } from "../src/storage/session-store";
 import { setSessionWriteQueuePassthroughForTests } from "../src/storage/session-write-queue";
 import type { SessionRecord } from "../src/core/subtitle-models";
@@ -63,6 +64,55 @@ describe("session store cross-context writes", () => {
     const loaded = await loadSession("session_dual_meta");
     expect(loaded?.note).toBe("retained note");
     expect(loaded?.starred).toBe(true);
+  });
+
+  it("merges independent caption fields and rejects stale structure or conflicting field edits", async () => {
+    const base = buildSession("caption-edits");
+    base.entries.push({ ...base.entries[0], id: "second" });
+    await saveSession(base);
+    const left = (await loadSession(base.id))!;
+    const right = (await loadSession(base.id))!;
+    const first = left.entries[0];
+    await updateSessionContent(base.id, {
+      entryEdit: {
+        id: first.id,
+        expected: first,
+        changes: { entryNote: "keep" },
+      },
+    });
+    await updateSessionContent(base.id, {
+      entryEdit: {
+        id: first.id,
+        expected: right.entries[0],
+        changes: { text: "changed" },
+      },
+    });
+    await updateSessionContent(base.id, {
+      entryEdit: { id: "second", changes: { highlighted: true } },
+    });
+    await expect(
+      updateSessionContent(base.id, {
+        entryEdit: {
+          id: first.id,
+          expected: right.entries[0],
+          changes: { text: "stale" },
+        },
+      }),
+    ).rejects.toThrow("다른 화면에서 자막이 변경되었습니다");
+    await expect(
+      updateSessionContent(base.id, {
+        entries: right.entries.slice(1),
+        expectedEntries: right.entries,
+      }),
+    ).rejects.toThrow("다른 화면에서 자막이 변경되었습니다");
+    expect((await loadSession(base.id))?.entries).toEqual([
+      expect.objectContaining({
+        text: "changed",
+        entryNote: "keep",
+        originalText: first.text,
+      }),
+      expect.objectContaining({ id: "second", highlighted: true }),
+    ]);
   });
 
   it("keeps a metadata note when a concurrent autosave adds a new entry", async () => {

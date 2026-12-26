@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionRecord } from "../src/core/subtitle-models";
 import {
+  assembleBackupFragments,
+  parseBackupFragment,
+} from "../src/storage/backup-fragments";
+import {
   stringifySessionBackupBundleIncrementally,
   stringifySessionBackupBundlePartsIncrementally,
 } from "../src/storage/session-store/backup-bundle";
@@ -101,6 +105,39 @@ describe("session backup bundle", () => {
     ).toEqual(["session_a", "session_b"]);
   });
 
+  it("round-trips an oversized record while rejecting missing and conflicting fragments", async () => {
+    const session = buildSession("large-record");
+    session.entries[0].text = '한글 🌏 " \\ 자막\n'.repeat(100);
+    const result = await stringifySessionBackupBundlePartsIncrementally({
+      exportedAt: "2026-03-10T09:00:00.000Z",
+      groupId: "oversized",
+      pageSize: 1,
+      maxPartBytes: 700,
+      listSessionsPage: async () => ({
+        sessions: [{ id: session.id }],
+        totalCount: 1,
+      }),
+      loadSessionsByIds: async () => [session],
+    });
+    expect(result.sessionCount).toBe(1);
+    const fragments = result.parts.map(({ content }) => {
+      expect(getUtf8ByteLength(content)).toBeLessThanOrEqual(700);
+      return parseBackupFragment(JSON.parse(content))!;
+    });
+    expect(fragments.length).toBeGreaterThan(1);
+    expect(assembleBackupFragments(fragments.slice(1)).records).toEqual([]);
+    const conflicting = {
+      ...fragments[0],
+      fragment: { ...fragments[0].fragment, content: "conflict" },
+    };
+    expect(
+      assembleBackupFragments([...fragments, conflicting]).records,
+    ).toEqual([]);
+    const restored = assembleBackupFragments([...fragments].reverse());
+    expect(restored.failed).toEqual([]);
+    expect(restored.records[0].entries[0].text).toBe(session.entries[0].text);
+  });
+
   it("splits a library into session-bounded parts that old parsers read", async () => {
     const sessions = new Map(
       ["part_a", "part_b", "part_c"].map((id) => [id, buildSession(id)]),
@@ -160,7 +197,7 @@ describe("session backup bundle", () => {
     expect(seenIds.sort()).toEqual(["part_a", "part_b", "part_c"]);
   });
 
-  it("refuses to assemble a partial bundle when one session exceeds the limit", async () => {
+  it("rejects a byte limit too small for even a fragment header", async () => {
     const huge = buildSession("huge_session");
     huge.entries = [
       {
@@ -177,27 +214,14 @@ describe("session backup bundle", () => {
         exportedAt: "2026-03-10T09:00:00.000Z",
         groupId: "testgroup",
         pageSize: 2,
-        maxPartBytes: 512,
+        maxPartBytes: 64,
         listSessionsPage: async () => ({
           sessions: [{ id: "huge_session" }],
           totalCount: 1,
         }),
         loadSessionsByIds: async () => [huge],
       }),
-    ).rejects.toThrow("huge_session");
-    await expect(
-      stringifySessionBackupBundlePartsIncrementally({
-        exportedAt: "2026-03-10T09:00:00.000Z",
-        groupId: "testgroup",
-        pageSize: 2,
-        maxPartBytes: 512,
-        listSessionsPage: async () => ({
-          sessions: [{ id: "huge_session" }],
-          totalCount: 1,
-        }),
-        loadSessionsByIds: async () => [huge],
-      }),
-    ).rejects.toThrow("25 MiB");
+    ).rejects.toThrow("백업 파트 용량이 헤더보다 작습니다.");
 
     expect(SESSION_LIBRARY_TRANSFER_LIMIT_BYTES).toBe(25 * 1024 * 1024);
   });

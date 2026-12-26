@@ -249,6 +249,8 @@ export default function App() {
           })();
         }}
         onBackupAll={() => void transfer.handleBackupAll()}
+        resumeBackupAvailable={transfer.resumeBackupAvailable}
+        onDiscardPendingBackup={transfer.discardPendingBackup}
         onImportClick={transfer.handleImportClick}
         onCancelLongTask={transfer.handleCancelLongTask}
         onGlobalSearchChange={library.setGlobalSearchQuery}

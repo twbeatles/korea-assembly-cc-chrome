@@ -13,4 +13,4 @@
 | [audits/PROJECT_AUDIT.md](audits/PROJECT_AUDIT.md)                                                     | 최신 감사 보고서 (Round 6)                          |
 | [audits/AUDIT_REMEDIATION.md](audits/AUDIT_REMEDIATION.md)                                             | 감사 대응 이력                                      |
 
-저장소 루트에는 [README](../README.md), [SECURITY](../SECURITY.md), [AGENTS](../AGENTS.md), [CLAUDE](../CLAUDE.md)만 둔다.
+저장소 루트에는 [README](../README.md), [SECURITY](../SECURITY.md), [AGENTS](../AGENTS.md), [CLAUDE](../CLAUDE.md), [GEMINI](../GEMINI.md)가 있다. [1.0.21 정밀 감사](../PROJECT_AUDIT.md)는 당시 상태를 기록한 보고서이며, 후속 변경은 [감사 대응 이력](audits/AUDIT_REMEDIATION.md)을 참고한다.

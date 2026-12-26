@@ -48,6 +48,7 @@ import {
   replayQueuedExitPersistRecords,
   resetSessionStoreForTests,
   saveSession,
+  updateSessionMetadata,
   updateRunningSession,
 } from "../src/storage/session-store";
 
@@ -86,6 +87,32 @@ function buildRecord(
 }
 
 describe("session store round 5 regressions", () => {
+  it.each([false, true])(
+    "recovers pending captions around a metadata edit (enqueue first: %s)",
+    async (enqueueFirst) => {
+      const id = "capture-vs-metadata";
+      const base = {
+        ...buildRecord(id, "stopped", "2026-03-10T09:00:01.000Z", ["a"]),
+        captureRevision: 1,
+      };
+      const queued = {
+        ...buildRecord(id, "stopped", "2026-03-10T09:00:02.000Z", ["a", "b"]),
+        captureRevision: 2,
+      };
+      await saveSession(base, { preserveTimestamps: true });
+      if (enqueueFirst) await queueExitPersistRecord(queued);
+      await updateSessionMetadata(id, { note: "메모 보존" });
+      if (!enqueueFirst) await queueExitPersistRecord(queued);
+      expect(
+        (await listQueuedExitPersistRecords())[0]?.record.captureRevision,
+      ).toBe(2);
+      expect((await replayQueuedExitPersistRecords()).replayedCount).toBe(1);
+      const stored = await loadSession(id);
+      expect(stored?.entries.map((entry) => entry.id)).toEqual(["a", "b"]);
+      expect(stored).toMatchObject({ note: "메모 보존", captureRevision: 2 });
+      expect(await listQueuedExitPersistRecords()).toEqual([]);
+    },
+  );
   beforeEach(async () => {
     afterRunningList.length = 0;
     await resetSessionStoreForTests();

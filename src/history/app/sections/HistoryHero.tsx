@@ -22,6 +22,8 @@ export interface HistoryHeroProps {
   onRefresh: () => void;
   onToggleStarredOnly: () => void;
   onBackupAll: () => void;
+  resumeBackupAvailable: boolean;
+  onDiscardPendingBackup: () => void;
   onImportClick: () => void;
   onCancelLongTask: () => void;
   onGlobalSearchChange: (value: string) => void;
@@ -47,6 +49,8 @@ export function HistoryHero(props: HistoryHeroProps) {
     onRefresh,
     onToggleStarredOnly,
     onBackupAll,
+    resumeBackupAvailable,
+    onDiscardPendingBackup,
     onImportClick,
     onCancelLongTask,
     onGlobalSearchChange,
@@ -80,8 +84,17 @@ export function HistoryHero(props: HistoryHeroProps) {
           onClick={onBackupAll}
           disabled={jsonTaskButtonsDisabled}
         >
-          전체 JSON 백업
+          {resumeBackupAvailable ? "남은 백업 다운로드" : "전체 JSON 백업"}
         </button>
+        {resumeBackupAvailable && (
+          <button
+            className="secondary"
+            onClick={onDiscardPendingBackup}
+            disabled={jsonTaskButtonsDisabled}
+          >
+            백업 이어받기 취소
+          </button>
+        )}
         <button
           className="secondary"
           onClick={onImportClick}

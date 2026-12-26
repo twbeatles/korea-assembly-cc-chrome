@@ -1,4 +1,5 @@
 import { compareIsoTimestamps } from "../../shared/timestamps";
+import { compareCaptureSnapshots } from "../capture-snapshot-order";
 import {
   cloneSessionRecord,
   type SessionRecord,
@@ -9,7 +10,7 @@ import type {
 } from "../types";
 import {
   EXIT_PERSIST_INDEX_STORAGE_KEY,
-  EXIT_PERSIST_RECORD_PREFIX,
+  EXIT_PERSIST_QUEUE_PREFIXES,
 } from "./keys";
 
 /** 순수 정규화·비교·병합 헬퍼 (단일 책임: 입력 검증과 병합 의미론). */
@@ -32,14 +33,16 @@ export function collectExitPersistSessionIdsFromSnapshot(
 ): string[] {
   return [
     ...new Set(
-      Object.keys(snapshot)
+      Object.entries(snapshot)
         .filter(
-          (key) =>
-            key.startsWith(EXIT_PERSIST_RECORD_PREFIX) &&
-            key !== EXIT_PERSIST_INDEX_STORAGE_KEY,
+          ([key]) =>
+            EXIT_PERSIST_QUEUE_PREFIXES.some((prefix) =>
+              key.startsWith(prefix),
+            ) && key !== EXIT_PERSIST_INDEX_STORAGE_KEY,
         )
-        .map((key) => key.slice(EXIT_PERSIST_RECORD_PREFIX.length))
-        .filter((id) => id.length > 0),
+        .flatMap(([, value]) =>
+          isQueuedExitPersistRecordLike(value) ? [value.sessionId] : [],
+        ),
     ),
   ];
 }
@@ -82,10 +85,7 @@ export function compareQueuedRecordFreshness(
   left: QueuedExitPersistRecord,
   right: QueuedExitPersistRecord,
 ): number {
-  const updatedAtCompare = compareIsoTimestamps(
-    left.record.updatedAt,
-    right.record.updatedAt,
-  );
+  const updatedAtCompare = compareCaptureSnapshots(left.record, right.record);
   if (updatedAtCompare !== 0) {
     return updatedAtCompare;
   }
@@ -152,6 +152,7 @@ export function isQueuedExitPersistRecordLike(
     candidate.sessionId.length > 0 &&
     isValidDateString(candidate.queuedAt) &&
     isSessionRecordLike(candidate.record) &&
+    candidate.record.id === candidate.sessionId &&
     candidate.record.status === "stopped"
   );
 }

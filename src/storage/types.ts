@@ -137,6 +137,17 @@ export interface SessionMetadataPatch {
 
 export interface SessionContentPatch {
   entries?: SubtitleEntry[];
+  expectedEntries?: readonly SubtitleEntry[];
+  entryEdit?: {
+    id: string;
+    expected?: SubtitleEntry;
+    changes: Partial<
+      Pick<
+        SubtitleEntry,
+        "text" | "speakerLabel" | "entryNote" | "labels" | "highlighted"
+      >
+    >;
+  };
   tags?: string[];
   category?: string;
   speakerLabels?: SpeakerLabels;

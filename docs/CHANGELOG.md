@@ -2,6 +2,14 @@
 
 버전별 변경과 배포 패키지 기록의 단일 원본이다. 배포 절차는 [배포 가이드](DEPLOYMENT.md)를 본다.
 
+## 1.0.22 (2026-12-26)
+
+- History 메타데이터 편집으로 종료 직전 자막의 복구가 누락되던 문제를 수정했다. 같은 세션의 이전 복구 항목을 정리하더라도 새 종료본은 큐에 남는다.
+- 여러 History 화면의 독립적인 자막 편집을 함께 보존한다. 같은 필드나 구조 변경이 충돌하면 최신 기록을 확인하도록 안내한다.
+- 전체 JSON 백업에서 대용량 기록을 자동 분할하고, 모든 파트를 선택하면 원래 기록으로 조립한다. 다운로드가 실패한 경우 같은 History 탭에서 해당 파일부터 다시 시작할 수 있다.
+- 브라우저 스모크의 확장 등록·fixture·패널 실패 관측을 보강했다. 테스트와 제한은 [감사 대응 이력](audits/AUDIT_REMEDIATION.md#1022-후속-대응)에 기록한다.
+- 배포 ZIP `korea-assembly-cc-chrome-1.0.22-cws.zip`, 222,926 bytes, SHA-256 `bca8802fbfefc9757a54bb65a0fe6c0c84af84f91ddbeb04379c394fef62b75e`. [GitHub 릴리스](https://github.com/twbeatles/korea-assembly-cc-chrome/releases/tag/v1.0.22)
+
 ## 1.0.21 (2026-12-26)
 
 [감사 Round 6](audits/PROJECT_AUDIT.md) 지적 6건 대응. 세부와 검증은 [Round 6 대응](audits/AUDIT_REMEDIATION.md#round-6-대응)에 있다.

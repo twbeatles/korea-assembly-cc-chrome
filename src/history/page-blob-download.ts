@@ -15,6 +15,8 @@ interface PageBlobDownloadDependencies {
   chromeRuntime?: typeof chrome.runtime;
   revokeTimeoutMs?: number;
   anchorRevokeTimeoutMs?: number;
+  waitForCompletion?: boolean;
+  signal?: AbortSignal;
 }
 
 function fallbackAnchorDownload(
@@ -66,12 +68,16 @@ export function downloadPageBlobExport(
     let timerId: number | null = null;
     let listenerAttached = false;
     let cleaned = false;
+    const waitForCompletion =
+      dependencies.waitForCompletion && Boolean(chromeDownloads?.onChanged);
+    const signal = dependencies.signal;
 
     const cleanup = (): void => {
       if (cleaned) {
         return;
       }
       cleaned = true;
+      signal?.removeEventListener("abort", handleAbort);
       if (timerId !== null) {
         clearTimeoutFn(timerId);
         timerId = null;
@@ -89,7 +95,11 @@ export function downloadPageBlobExport(
       }
       timerId = setTimeoutFn(() => {
         timerId = null;
-        cleanup();
+        if (waitForCompletion) {
+          settleReject(new Error("다운로드 완료를 확인하지 못했습니다."));
+        } else {
+          cleanup();
+        }
       }, timeoutMs);
     };
 
@@ -110,6 +120,23 @@ export function downloadPageBlobExport(
       reject(error);
     };
 
+    function handleAbort(): void {
+      if (downloadId !== null && chromeDownloads?.cancel) {
+        void chromeDownloads.cancel(downloadId).catch(() => {});
+      }
+      settleReject(new DOMException("다운로드를 취소했습니다.", "AbortError"));
+    }
+
+    function handleTerminalState(state: string): void {
+      if (state === "complete") {
+        settleResolve(downloadId);
+        cleanup();
+      } else if (state === "interrupted") {
+        settleReject(new Error("다운로드가 중단되었습니다."));
+        cleanup();
+      }
+    }
+
     function handleDownloadChanged(
       delta: chrome.downloads.DownloadDelta,
     ): void {
@@ -120,14 +147,14 @@ export function downloadPageBlobExport(
       ) {
         return;
       }
-      // complete/interrupted 이전에는 Blob URL 을 유지한다.
-      if (
-        delta.state.current === "complete" ||
-        delta.state.current === "interrupted"
-      ) {
-        cleanup();
-      }
+      handleTerminalState(delta.state.current);
     }
+
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+    signal?.addEventListener("abort", handleAbort, { once: true });
 
     if (!chromeDownloads?.download) {
       if (!documentRef) {
@@ -163,9 +190,23 @@ export function downloadPageBlobExport(
         }
 
         downloadId = nextDownloadId;
+        if (signal?.aborted) {
+          handleAbort();
+          return;
+        }
         // 시작 성공 후에만 안전망 타이머를 건다. 정상 종료는 onChanged complete.
         armSafetyTimer(revokeTimeoutMs);
-        settleResolve(nextDownloadId);
+        if (!waitForCompletion) {
+          settleResolve(nextDownloadId);
+        } else if (chromeDownloads.search) {
+          // A small file may complete before its ID arrives in the callback.
+          void chromeDownloads.search({ id: nextDownloadId }).then(
+            ([item]) => {
+              if (item) handleTerminalState(item.state);
+            },
+            () => {},
+          );
+        }
       },
     );
   });

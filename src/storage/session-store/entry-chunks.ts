@@ -36,7 +36,7 @@ function hashText(value: string, seed: number): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-function serializeEntry(entry: SubtitleEntry): string {
+export function serializeEntry(entry: SubtitleEntry): string {
   const fields = entry as unknown as Record<string, unknown>;
   return JSON.stringify(
     Object.keys(fields)

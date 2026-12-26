@@ -9,6 +9,7 @@ import {
   type SubtitleEntry,
 } from "../../../core/subtitle-models";
 import { updateSessionContent } from "../../../storage/session-store";
+import type { SessionContentPatch } from "../../../storage/types";
 import {
   areEntryIdsContiguous,
   resolveSelectedEntryIds,
@@ -47,11 +48,13 @@ export function useHistoryEntries({
 }: HistoryEntriesDeps) {
   const [checkedEntryIds, setCheckedEntryIds] = useState<string[]>([]);
   const [editingEntryId, setEditingEntryId] = useState("");
+  const [editingBase, setEditingBase] = useState<SubtitleEntry | null>(null);
   const [editingEntryText, setEditingEntryText] = useState("");
   const [editingEntrySpeakerLabel, setEditingEntrySpeakerLabel] = useState("");
   const [editingEntryNote, setEditingEntryNote] = useState("");
   const [editingEntryLabels, setEditingEntryLabels] = useState("");
   const [splitEntryId, setSplitEntryId] = useState("");
+  const [splitBase, setSplitBase] = useState<SubtitleEntry | null>(null);
   const [splitDraft, setSplitDraft] = useState("");
 
   const filteredEntries = useMemo(
@@ -82,37 +85,50 @@ export function useHistoryEntries({
     );
   }, [displaySession]);
 
-  const persistSelectedEntries = async (
-    entries: SubtitleEntry[],
+  const persistEntryChange = async (
+    patch: SessionContentPatch,
     successMessage: string,
   ): Promise<void> => {
     if (!selectedSession) {
       return;
     }
-    const updated = await updateSessionContent(selectedSession.id, { entries });
-    setSelectedSession(updated);
+    const updated = await updateSessionContent(selectedSession.id, patch);
+    setSelectedSession((current) =>
+      current?.id === updated.id ? updated : current,
+    );
     setCheckedEntryIds((current) =>
       resolveSelectedEntryIds(current, updated.entries),
     );
     requestRefresh(successMessage, { preserveMessage: false });
   };
 
+  const persistSelectedEntries = (
+    entries: SubtitleEntry[],
+    successMessage: string,
+    expectedEntries = selectedSession?.entries,
+  ): Promise<void> =>
+    persistEntryChange({ entries, expectedEntries }, successMessage);
+
   const handleToggleEntryHighlight = async (entryId: string): Promise<void> => {
     if (!selectedSession) {
       return;
     }
-    await persistSelectedEntries(
-      selectedSession.entries.map((entry) =>
-        entry.id === entryId
-          ? { ...cloneEntry(entry), highlighted: !entry.highlighted }
-          : entry,
-      ),
+    const entry = selectedSession.entries.find((item) => item.id === entryId);
+    if (!entry) return;
+    await persistEntryChange(
+      {
+        entryEdit: {
+          id: entryId,
+          changes: { highlighted: !entry.highlighted },
+        },
+      },
       "중요 표시를 저장했습니다.",
     );
   };
 
   const beginEditEntry = (entry: SubtitleEntry): void => {
     setEditingEntryId(entry.id);
+    setEditingBase(entry);
     setEditingEntryText(entry.text);
     setEditingEntrySpeakerLabel(entry.speakerLabel ?? "");
     setEditingEntryNote(entry.entryNote ?? "");
@@ -121,6 +137,7 @@ export function useHistoryEntries({
 
   const cancelEditEntry = (): void => {
     setEditingEntryId("");
+    setEditingBase(null);
     setEditingEntryText("");
     setEditingEntrySpeakerLabel("");
     setEditingEntryNote("");
@@ -128,7 +145,7 @@ export function useHistoryEntries({
   };
 
   const handleSaveEntryEdit = async (): Promise<void> => {
-    if (!selectedSession || !editingEntryId) {
+    if (!selectedSession || !editingBase || !editingEntryId) {
       return;
     }
     const text = editingEntryText.trim();
@@ -136,21 +153,27 @@ export function useHistoryEntries({
       setMessage("자막 내용은 비워둘 수 없습니다.");
       return;
     }
-    await persistSelectedEntries(
-      selectedSession.entries.map((entry) =>
-        entry.id === editingEntryId
-          ? {
-              ...cloneEntry(entry),
-              originalText: entry.originalText ?? entry.text,
-              text,
-              speakerLabel: editingEntrySpeakerLabel.trim() || undefined,
-              entryNote: editingEntryNote.trim() || undefined,
-              labels: parseLabelInput(editingEntryLabels),
-            }
-          : entry,
-      ),
-      "자막 수정 내용을 저장했습니다.",
-    );
+    const speakerLabel = editingEntrySpeakerLabel.trim() || undefined;
+    const entryNote = editingEntryNote.trim() || undefined;
+    const labels = parseLabelInput(editingEntryLabels);
+    const changes = {
+      ...(text !== editingBase.text ? { text } : {}),
+      ...(speakerLabel !== (editingBase.speakerLabel || undefined)
+        ? { speakerLabel }
+        : {}),
+      ...(entryNote !== (editingBase.entryNote || undefined)
+        ? { entryNote }
+        : {}),
+      ...(JSON.stringify(labels) !== JSON.stringify(editingBase.labels ?? [])
+        ? { labels }
+        : {}),
+    };
+    if (Object.keys(changes).length) {
+      await persistEntryChange(
+        { entryEdit: { id: editingEntryId, expected: editingBase, changes } },
+        "자막 수정 내용을 저장했습니다.",
+      );
+    }
     cancelEditEntry();
   };
 
@@ -258,18 +281,20 @@ export function useHistoryEntries({
     }
     const target = selectedEntries[0];
     setSplitEntryId(target.id);
+    setSplitBase(target);
     setSplitDraft(target.text);
     setMessage("분할할 위치마다 줄바꿈을 넣은 뒤 분할 저장을 누르세요.");
   };
 
   const handleCancelSplitEntry = (): void => {
     setSplitEntryId("");
+    setSplitBase(null);
     setSplitDraft("");
     setMessage("자막 분할을 취소했습니다.");
   };
 
   const handleSaveSplitEntry = async (): Promise<void> => {
-    if (!selectedSession || !splitEntryId) {
+    if (!selectedSession || !splitEntryId || !splitBase) {
       return;
     }
     if (captureInProgress) {
@@ -315,9 +340,13 @@ export function useHistoryEntries({
         entry.id === target.id ? splitEntries : [entry],
       ),
       `자막 1개를 ${splitEntries.length}개로 분할했습니다.`,
+      selectedSession.entries.map((entry) =>
+        entry.id === splitEntryId ? splitBase : entry,
+      ),
     );
     setCheckedEntryIds(splitEntries.map((entry) => entry.id));
     setSplitEntryId("");
+    setSplitBase(null);
     setSplitDraft("");
   };
 
@@ -363,7 +392,6 @@ export function useHistoryEntries({
     splitEntryId,
     splitDraft,
     setSplitDraft,
-    persistSelectedEntries,
     handleToggleEntryHighlight,
     beginEditEntry,
     cancelEditEntry,

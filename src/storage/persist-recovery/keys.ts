@@ -1,5 +1,10 @@
 /** storage 키 상수·키 빌더·chrome storage 가드 (단일 책임: 키 관리). */
 export const EXIT_PERSIST_RECORD_PREFIX = "assembly-subtitle-exit-persist:";
+const EXIT_PERSIST_SNAPSHOT_PREFIX = "assembly-subtitle-exit-snapshot:";
+export const EXIT_PERSIST_QUEUE_PREFIXES = [
+  EXIT_PERSIST_RECORD_PREFIX,
+  EXIT_PERSIST_SNAPSHOT_PREFIX,
+] as const;
 
 /**
  * 큐 세션 id 목록. 조회는 인덱스에 빠진 고아 레코드도 찾도록 접두사로 durable 키를
@@ -43,6 +48,27 @@ export async function readChromeLocalEntriesByPrefix(
 
 export function getQueuedRecordStorageKey(sessionId: string): string {
   return `${EXIT_PERSIST_RECORD_PREFIX}${sessionId}`;
+}
+
+export function getQueuedSnapshotPrefix(sessionId: string): string {
+  return `${EXIT_PERSIST_SNAPSHOT_PREFIX}${JSON.stringify(sessionId)}:`;
+}
+
+export function getQueuedSnapshotStorageKey(record: {
+  id: string;
+  updatedAt: string;
+  captureRevision?: number;
+}): string {
+  return `${getQueuedSnapshotPrefix(record.id)}${JSON.stringify([
+    record.captureRevision ?? null,
+    record.updatedAt,
+  ])}`;
+}
+
+export function getQueuedFailureStorageKey(recordKey: string): string {
+  return recordKey.startsWith(EXIT_PERSIST_SNAPSHOT_PREFIX)
+    ? `${recordKey}:attempts`
+    : `${EXIT_PERSIST_SNAPSHOT_PREFIX}attempts:${recordKey}`;
 }
 
 export function getDeletedSessionStorageKey(sessionId: string): string {

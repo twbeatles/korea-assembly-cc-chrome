@@ -1,6 +1,6 @@
 import {
   EXIT_PERSIST_INDEX_STORAGE_KEY,
-  EXIT_PERSIST_RECORD_PREFIX,
+  EXIT_PERSIST_QUEUE_PREFIXES,
   PERSIST_REPLAY_DIAGNOSTICS_STORAGE_KEY,
   SESSION_DELETED_PREFIX,
   hasChromeStorageLocal,
@@ -19,7 +19,7 @@ export async function resetPersistRecoveryStateForTests(): Promise<void> {
     (key) =>
       key === PERSIST_REPLAY_DIAGNOSTICS_STORAGE_KEY ||
       key === EXIT_PERSIST_INDEX_STORAGE_KEY ||
-      key.startsWith(EXIT_PERSIST_RECORD_PREFIX) ||
+      EXIT_PERSIST_QUEUE_PREFIXES.some((prefix) => key.startsWith(prefix)) ||
       key.startsWith(SESSION_DELETED_PREFIX),
   );
   if (keys.length) {

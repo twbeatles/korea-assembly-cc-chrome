@@ -57,6 +57,7 @@ const frameFixtureHtml = String.raw`<!doctype html>
 
 let context;
 const pageErrors = [];
+const extensionMessages = [];
 try {
   context = await chromium.launchPersistentContext(userDataDir, {
     channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || "chromium",
@@ -70,8 +71,14 @@ try {
   context.setDefaultTimeout(15_000);
   context.on("page", (page) => {
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("console", (message) => {
+      if (message.text().includes("[assembly-subtitle]")) {
+        extensionMessages.push({ type: message.type(), text: message.text() });
+      }
+    });
   });
 
+  const extensionId = await resolveExtensionId(context);
   const page = await context.newPage();
   const downloadDir = join(userDataDir, "downloads");
   await mkdir(downloadDir);
@@ -92,6 +99,7 @@ try {
   });
 
   await page.goto(playerUrl, { waitUntil: "domcontentloaded" });
+  await page.locator("#viewSubtit").waitFor({ state: "attached" });
   await page
     .locator(`#${panelHostId}`)
     .waitFor({ state: "attached", timeout: 10_000 });
@@ -554,7 +562,6 @@ try {
 
   // Retain the original extension-page smoke coverage, checking rendered React
   // controls instead of accepting a static HTML document title as success.
-  const extensionId = await resolveExtensionId(context);
   for (const [file, heading] of [
     ["options.html", "환경 설정"],
     ["sidepanel.html", "국회 자막 도우미"],
@@ -593,8 +600,18 @@ try {
       "Failed page:",
       page.url(),
       await page
-        .locator(`#${panelHostId}`)
-        .evaluateAll((hosts) => hosts.map((host) => ({ ...host.dataset }))),
+        .evaluate(
+          (hostId) => ({
+            readyState: document.readyState,
+            fixtureLoaded: Boolean(document.querySelector("#viewSubtit")),
+            contentBootstrap: document.documentElement.hasAttribute(
+              "data-assembly-subtitle-content-script",
+            ),
+            panel: document.getElementById(hostId)?.dataset ?? null,
+          }),
+          panelHostId,
+        )
+        .catch(() => null),
     );
     await page
       .screenshot({
@@ -604,6 +621,11 @@ try {
       .catch(() => {});
   }
   console.error("Uncaught page errors:", pageErrors);
+  console.error("Extension messages:", extensionMessages.slice(-20));
+  console.error(
+    "Extension workers:",
+    context?.serviceWorkers().map((worker) => worker.url()),
+  );
   throw error;
 } finally {
   await context?.close();

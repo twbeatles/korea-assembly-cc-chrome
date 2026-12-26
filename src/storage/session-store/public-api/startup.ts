@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { compareIsoTimestamps } from "../../../shared/timestamps";
+import { compareCaptureSnapshots } from "../../capture-snapshot-order";
 import {
   enqueueSessionWrite,
   resetSessionWriteQueuesForTests,
@@ -218,16 +219,13 @@ export async function replayQueuedExitPersistRecords(
       const existingRecord = await loadSession(queuedRecord.sessionId);
       if (
         existingRecord &&
-        compareIsoTimestamps(
-          existingRecord.updatedAt,
-          queuedRecord.record.updatedAt,
-        ) >= 0
+        compareCaptureSnapshots(existingRecord, queuedRecord.record) >= 0
       ) {
         skippedCount += 1;
         // 읽은 리비전까지만 정리해 도중 적재된 최신 스냅샷을 보존한다.
         await clearQueuedExitPersistRecordsUpTo(
           queuedRecord.sessionId,
-          queuedRecord.record.updatedAt,
+          queuedRecord.record,
         );
         // 저장본이 이미 최신이라 복구할 것이 없으므로 재시도 중단 표시도 해제한다.
         if (deadLetterSessionIds.has(queuedRecord.sessionId)) {
@@ -244,7 +242,6 @@ export async function replayQueuedExitPersistRecords(
       await saveSession(queuedRecord.record, {
         // 저장본 스탬프(now) 대신 읽은 스냅샷 리비전까지만 정리해
         // 저장 도중 적재된 최신 스냅샷을 보존한다.
-        clearQueuedUpToUpdatedAt: queuedRecord.record.updatedAt,
         // 스냅샷의 updatedAt을 그대로 저장해야 후속 스냅샷과
         // DB 기록의 신구 판단이 내용 순서와 일치한다.
         preserveTimestamps: true,
@@ -261,11 +258,6 @@ export async function replayQueuedExitPersistRecords(
           },
         );
       }
-      // 저장 성공 후에도 같은 리비전까지만 정리한다.
-      await clearQueuedExitPersistRecordsUpTo(
-        queuedRecord.sessionId,
-        queuedRecord.record.updatedAt,
-      );
     } catch (error) {
       failedCount += 1;
       const attempts = await recordQueuedReplayFailureForRecord(

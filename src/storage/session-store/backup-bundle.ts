@@ -6,8 +6,12 @@ import {
   assertSessionLibraryTransferSizeWithinLimit,
   SESSION_BACKUP_KIND,
   SESSION_BACKUP_VERSION,
-  SESSION_LIBRARY_TRANSFER_LIMIT_LABEL,
+  SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_BYTES,
 } from "../session-backup";
+import {
+  stringifyBackupFragment,
+  type BackupFragment,
+} from "../backup-fragments";
 import { getUtf8ByteLength } from "../../shared/byte-size";
 
 interface SessionBackupPageResult {
@@ -152,7 +156,7 @@ interface StringifySessionBackupBundlePartsOptions {
   exportedAt: string;
   groupId: string;
   pageSize: number;
-  /** 파트당 최대 UTF-8 바이트. 세션 경계에서만 나눈다. */
+  /** 파트당 최대 UTF-8 바이트. 큰 세션은 전용 조각으로 분할한다. */
   maxPartBytes: number;
   signal?: AbortSignal;
   onProgress?: (completed: number, total: number) => void;
@@ -179,9 +183,8 @@ function buildBackupPartHeader(
 const BACKUP_PART_CLOSER = "]}";
 
 /**
- * 전체 라이브러리를 파트 묶음으로 직렬화한다. 각 파트는 단독으로 열리는
- * v1 백업 JSON이며 세션 경계에서만 나뉜다. 단일 세션이 한도를 넘으면
- * 조립을 중단하고 해당 기록을 알린다.
+ * 일반 파트는 독립적인 백업 JSON이다. 단일 파트보다 큰 기록은 전체 조각을
+ * 모아야 복원되는 전용 형식으로 저장한다.
  */
 export async function stringifySessionBackupBundlePartsIncrementally(
   options: StringifySessionBackupBundlePartsOptions,
@@ -201,7 +204,7 @@ export async function stringifySessionBackupBundlePartsIncrementally(
   } = options;
 
   // 1차 수집: 세션 JSON 문자열과 바이트를 모두 모은다.
-  const sessionJsons: Array<{ id: string; title: string; json: string }> = [];
+  const sessionJsons: Array<{ id: string; json: string }> = [];
   const seenSessionIds = new Set<string>();
   let total = 0;
   let page = 1;
@@ -237,7 +240,6 @@ export async function stringifySessionBackupBundlePartsIncrementally(
       throwIfBackupAborted(signal, "전체 JSON 백업을 취소했습니다.");
       sessionJsons.push({
         id: session.id,
-        title: session.title,
         json: JSON.stringify(cloneSessionRecordForBackup(session)),
       });
       onProgress?.(sessionJsons.length, total);
@@ -258,59 +260,93 @@ export async function stringifySessionBackupBundlePartsIncrementally(
   }
 
   const closerBytes = getUtf8ByteLength(BACKUP_PART_CLOSER);
-  // total 자릿수는 세션 수 이하이므로, 자릿수 상한으로 보수적으로 묶는다.
-  const totalUpperBoundDigits = String(sessionJsons.length).length;
-
-  // 2차 묶음: 상한 자릿수 기준 헤더로 보수 묶음한 뒤 실제 total 로 방출한다.
-  const conservativeHeaderBytes = (part: number): number =>
-    getUtf8ByteLength(
-      buildBackupPartHeader(
-        exportedAt,
-        groupId,
-        part,
-        Number("9".repeat(totalUpperBoundDigits)),
-      ),
-    );
-  const buckets: string[][] = [[]];
-  let bucketBytes = conservativeHeaderBytes(1) + closerBytes;
+  const maxPartNumber = 999_999;
+  const conservativeHeaderBytes = getUtf8ByteLength(
+    buildBackupPartHeader(exportedAt, groupId, maxPartNumber, maxPartNumber),
+  );
+  const buckets: Array<string[] | BackupFragment> = [];
+  let bucket: string[] = [];
+  let bucketBytes = conservativeHeaderBytes + closerBytes;
+  const flushBucket = (): void => {
+    if (bucket.length) buckets.push(bucket);
+    bucket = [];
+    bucketBytes = conservativeHeaderBytes + closerBytes;
+  };
   for (const session of sessionJsons) {
+    throwIfBackupAborted(signal);
     const sessionBytes = getUtf8ByteLength(session.json);
-    const separatorBytes =
-      (buckets[buckets.length - 1]?.length ?? 0) > 0 ? 1 : 0;
-    if (
-      conservativeHeaderBytes(1) + sessionBytes + closerBytes >
-      maxPartBytes
-    ) {
-      throw new Error(
-        `단일 기록(${session.title || session.id}, ${session.id})이 ${
-          SESSION_LIBRARY_TRANSFER_LIMIT_LABEL
-        } 한도를 초과해 분할 백업에 포함하지 않았습니다. ` +
-          "해당 기록을 시간 범위나 일부 자막으로 나눈 뒤 다시 시도하세요.",
+    if (conservativeHeaderBytes + sessionBytes + closerBytes > maxPartBytes) {
+      flushBucket();
+      const placeholder = {
+        groupId,
+        part: maxPartNumber,
+        total: maxPartNumber,
+      };
+      const template = {
+        sessionId: session.id,
+        part: maxPartNumber,
+        total: maxPartNumber,
+        content: "",
+      };
+      const overhead = getUtf8ByteLength(
+        stringifyBackupFragment(placeholder, template),
       );
+      // A UTF-16 code unit takes at most six bytes as an escaped JSON string.
+      const chunkSize = Math.floor((maxPartBytes - overhead) / 6);
+      if (chunkSize < 1) throw new Error("백업 파트 용량이 헤더보다 작습니다.");
+      const fragmentCount = Math.ceil(session.json.length / chunkSize);
+      const fragments: BackupFragment[] = [];
+      let fragmentBytes = 0;
+      for (let offset = 0; offset < session.json.length; offset += chunkSize) {
+        throwIfBackupAborted(signal);
+        const fragment = {
+          sessionId: session.id,
+          part: fragments.length + 1,
+          total: fragmentCount,
+          content: session.json.slice(offset, offset + chunkSize),
+        };
+        fragments.push(fragment);
+        fragmentBytes += getUtf8ByteLength(
+          stringifyBackupFragment(placeholder, fragment),
+        );
+      }
+      if (fragmentBytes > SESSION_LIBRARY_TRANSFER_AGGREGATE_LIMIT_BYTES) {
+        throw new Error(
+          `기록 ${session.id}의 백업 조각 합계가 가져오기 한도(100 MiB)를 넘습니다.`,
+        );
+      }
+      buckets.push(...fragments);
+      continue;
     }
-    if (
-      bucketBytes + separatorBytes + sessionBytes > maxPartBytes &&
-      (buckets[buckets.length - 1]?.length ?? 0) > 0
-    ) {
-      buckets.push([]);
-      bucketBytes = conservativeHeaderBytes(buckets.length) + closerBytes;
+    if (bucketBytes + (bucket.length ? 1 : 0) + sessionBytes > maxPartBytes) {
+      flushBucket();
     }
-    buckets[buckets.length - 1]?.push(session.json);
-    bucketBytes += separatorBytes + sessionBytes;
+    bucketBytes += (bucket.length ? 1 : 0) + sessionBytes;
+    bucket.push(session.json);
   }
+  flushBucket();
 
   const totalParts = buckets.length;
+  if (totalParts > maxPartNumber) throw new Error("백업 파트가 너무 많습니다.");
   const parts = buckets.map((bucket, index) => {
-    const content =
-      buildBackupPartHeader(exportedAt, groupId, index + 1, totalParts) +
-      bucket.join(",") +
-      BACKUP_PART_CLOSER;
-    // 실제 total 자릿수는 상한 이하이므로 보수 묶음은 한도를 넘지 않는다.
-    assertSessionLibraryTransferSizeWithinLimit(
-      getUtf8ByteLength(content),
-      "전체 JSON 백업",
-    );
-    return { content, sessionCount: bucket.length };
+    const content = Array.isArray(bucket)
+      ? buildBackupPartHeader(exportedAt, groupId, index + 1, totalParts) +
+        bucket.join(",") +
+        BACKUP_PART_CLOSER
+      : stringifyBackupFragment(
+          { groupId, part: index + 1, total: totalParts },
+          bucket,
+        );
+    const byteLength = getUtf8ByteLength(content);
+    if (byteLength > maxPartBytes)
+      throw new Error("백업 파트 용량을 초과했습니다.");
+    assertSessionLibraryTransferSizeWithinLimit(byteLength, "전체 JSON 백업");
+    return {
+      content,
+      sessionCount: Array.isArray(bucket)
+        ? bucket.length
+        : Number(bucket.part === 1),
+    };
   });
 
   return {

@@ -4,7 +4,7 @@
 
 ## 현재 운영 기준 (2026-11-05)
 
-- 현재 배포 준비 버전은 **1.0.21**이다(1.0.18은 스토어 제출 완료). package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보와 변경 이력은 `docs/CHANGELOG.md`를 참고한다. 문서는 `docs/`에 두고 루트에는 README·SECURITY·AGENTS·CLAUDE·GEMINI만 둔다. 버전별 릴리스 문서는 따로 만들지 않는다.
+- 현재 배포 준비 버전은 **1.0.22**다. package/manifest/lockfile root를 함께 갱신하고 최신 `dist/`에서 CWS ZIP을 생성한다. 패키지 정보와 변경 이력은 `docs/CHANGELOG.md`를 참고한다. [PROJECT_AUDIT.md](PROJECT_AUDIT.md)는 1.0.21 감사 기록이다.
 
 - 사용자 명시 요청 없이 Spec Kit/speckit 또는 claude-mem 스킬을 사용하지 않는다. 요청이 없으면 일반 구현·테스트를 바로 진행한다. 아래 Spec Kit 가이드는 명시적으로 요청한 경우에만 적용한다.
 - 현재 툴체인·CI·커버리지 기준은 **Node 26 / Vitest 5**다.
@@ -18,7 +18,7 @@
 - 잠금 순서: 세션 ID Web Lock → 폴백 공용 Web Lock. 폴백 인덱스·metadata는 durable per-session 키에서 재구성하며, 인덱스·migration·삭제 모두 공용 잠금 안에서 처리한다. 최신 폴백 복사본은 조건부 정리한다.
 - 개별 IDB 삭제 실패는 상위로 전파한다. 최종 stopped 저장 실패는 메모리 guard와 함께 durable 종료 큐 적재도 시도한다.
 - Stop의 대기 이벤트 drain 중에는 새 세그먼트 rollover를 시작하지 않는다.
-- 백업은 시작 시 ID 집합을 고정하고 각 record 내용은 읽는 시점 기준이다. 도중 삭제·읽기 실패면 파일 생성을 중단한다. 25 MiB 초과는 세그먼트 전체 JSON을 개별 저장하도록 안내하며, 같은 ID의 부분 JSON은 자동 병합되지 않는다.
+- 백업은 시작 시 ID 집합을 고정하고 각 기록 내용은 읽는 시점 기준이다. 도중 삭제·읽기 실패면 파일 생성을 중단한다. 파일당 25 MiB 기준으로 자동 분할하며 대용량 단일 기록은 전용 조각을 모두 모아 복원한다. 일반 부분 내보내기 JSON은 같은 ID라도 자동 병합하지 않는다.
 - 감사 제안 대응·검증 범위는 `docs/audits/AUDIT_REMEDIATION.md`를 참고한다.
 
 ## 1. 현재 프로젝트 상태
@@ -736,6 +736,13 @@ When editing this repository, align with the newly implemented behavior below. �
 - 구조화 수집이 이어지는 동안 새 key 의 줄은 빈 baseline 으로 비교한다(별도 발언). 첫 묶음·fallback 직후만 전체 이력과 비교한다. reset 뒤 재관측은 `findReobservedRowEntry`가 기존 entry 에 연결한다.
 - `중간 저장 후 새 세션`은 자동 분할과 같은 대기 큐·이력 승계를 쓴다. 전환 중에는 fallback 확정을 미루고, 페이지 이탈 시 대기 큐를 먼저 현재 세션에 반영한다.
 
+## 1.0.22 저장 복구 및 History 계약
+
+- `captureRevision`과 `captureUpdatedAt`은 내부 수집 순서를 나타낸다. 일반 메타데이터 편집 시각 `updatedAt`과 구분하고 JSON 내보내기·백업에는 포함하지 않는다. 복구 재생과 잠금 안의 재확인은 같은 비교 규칙을 사용한다.
+- 종료 큐는 같은 세션 안에서도 수집 리비전·스냅샷 시각별 키를 쓴다. 구버전 세션별 키는 계속 읽는다. 정리는 승인 범위의 키만 삭제하며 메타데이터 편집은 수집본을 승인하지 않는다.
+- History 필드 편집은 엔트리 ID와 변경 필드를 최신 저장본에 반영한다. 구조 편집 요청은 화면의 기준 배열을 포함한다. 저장 시 전제가 달라졌으면 최신 기록을 확인하도록 안내한다.
+- 전체 백업 파트 다운로드가 중단되면 현재 History 탭에서 같은 파트 묶음을 이어갈 수 있다. 대용량 기록 조각은 25 MiB 파일 제한과 100 MiB 선택 합계 제한을 적용한다.
+
 ## Spec Kit / Spec-Driven Development (AI 에이전트 필독)
 
 > 이 블록은 GitHub Spec Kit 활성화 및 기능 명세 작업 결과를 AI 에이전트가 바로 쓰도록 정리한 안내입니다.
@@ -744,9 +751,7 @@ When editing this repository, align with the newly implemented behavior below. �
 ### 이 저장소 상태
 
 - **프로젝트**: `korea-assembly-cc-chrome`
-- **Spec Kit 초기화**: `.specify/ 있음`
-- **에이전트 스킬**: Grok=True, Claude=True, Codex/Agy(.agents)=True
-- **활성 기능**: 아직 `specs/` 기능 명세 없음 — `.specify/` 만 준비된 상태
+- **현재 체크아웃** · `.specify/`와 활성 `specs/` 명세가 없다. 명시적으로 요청한 경우에만 초기화 여부를 확인한다.
 
 ### 에이전트가 먼저 읽을 파일
 

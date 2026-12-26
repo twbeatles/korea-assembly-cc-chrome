@@ -634,6 +634,7 @@ describe("history app", () => {
         expect.objectContaining({
           filename: "backup.json",
         }),
+        expect.objectContaining({ waitForCompletion: true }),
       );
       expect(chromeApiMocks.sendRuntimeMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({
@@ -673,13 +674,62 @@ describe("history app", () => {
     );
     expect(
       pageBlobDownloadMocks.downloadPageBlobExport,
-    ).toHaveBeenNthCalledWith(1, partPayload(1));
+    ).toHaveBeenNthCalledWith(
+      1,
+      partPayload(1),
+      expect.objectContaining({ waitForCompletion: true }),
+    );
     expect(
       pageBlobDownloadMocks.downloadPageBlobExport,
-    ).toHaveBeenNthCalledWith(2, partPayload(2));
+    ).toHaveBeenNthCalledWith(
+      2,
+      partPayload(2),
+      expect.objectContaining({ waitForCompletion: true }),
+    );
     await screen.findByText(
       "저장된 기록 4건을 2개 파일로 나눠 JSON 백업을 시작했습니다.",
     );
+  });
+
+  it("resumes a backup at the failed part without regenerating already saved parts", async () => {
+    const parts = [1, 2, 3].map((part) => ({
+      part,
+      total: 3,
+      sessionCount: 1,
+      payload: {
+        filename: `part-${part}.json`,
+        format: "json",
+        mimeType: "application/json",
+        content: "{}",
+      },
+    }));
+    sessionStoreMocks.buildSessionLibraryBackupPartExports.mockResolvedValue({
+      groupId: "resume",
+      totalParts: 3,
+      sessionCount: 3,
+      parts,
+    });
+    pageBlobDownloadMocks.downloadPageBlobExport
+      .mockResolvedValueOnce(101)
+      .mockRejectedValueOnce(new Error("interrupted"));
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "전체 JSON 백업" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "남은 백업 다운로드" }),
+    );
+    await screen.findByText(
+      "저장된 기록 3건을 3개 파일로 나눠 JSON 백업을 시작했습니다.",
+    );
+    expect(
+      sessionStoreMocks.buildSessionLibraryBackupPartExports,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      pageBlobDownloadMocks.downloadPageBlobExport.mock.calls.map(
+        ([payload]) => payload.filename,
+      ),
+    ).toEqual(["part-1.json", "part-2.json", "part-2.json", "part-3.json"]);
   });
 
   it("imports records from every selected JSON file at once", async () => {
@@ -1398,15 +1448,16 @@ describe("history app", () => {
       expect(sessionStoreMocks.updateSessionContent).toHaveBeenCalledWith(
         "session_history_1",
         expect.objectContaining({
-          entries: [
-            expect.objectContaining({
+          entryEdit: {
+            id: "entry_1",
+            expected: expect.objectContaining({ text: "테스트 자막" }),
+            changes: {
               text: "수정된 자막",
-              originalText: "테스트 자막",
               speakerLabel: "위원장",
               entryNote: "후속 확인",
               labels: ["핵심", "검토"],
-            }),
-          ],
+            },
+          },
         }),
       );
     });

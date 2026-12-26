@@ -24,7 +24,7 @@ jobs:
       - name: UTC storage, filenames, encoding, and relative timestamps
         env:
           TZ: UTC
-        run: npx vitest run tests/session-store-failover.test.ts tests/session-write-queue.test.ts tests/timeline.test.ts tests/exporters-csv.test.ts tests/session-backup.test.ts tests/service-worker-commands.test.ts
+        run: npx vitest run tests/session-store-failover.test.ts tests/session-write-queue.test.ts tests/timeline.test.ts tests/exporters-csv.test.ts tests/session-backup.test.ts tests/service-worker-commands.test.ts tests/persist-recovery.test.ts tests/session-store-concurrency.test.ts tests/session-store-round5-regressions.test.ts tests/session-store-backup-bundle.test.ts
       - name: Korean timezone regression
         env:
           TZ: Asia/Seoul

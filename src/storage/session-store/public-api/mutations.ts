@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { compareIsoTimestamps } from "../../../shared/timestamps";
+import { compareCaptureSnapshots } from "../../capture-snapshot-order";
+import { serializeEntry } from "../entry-chunks";
 import {
   enqueueSessionWrite,
   resetSessionWriteQueuesForTests,
@@ -173,6 +175,42 @@ import { editedMetadataFields } from "../backend-reconciliation";
 export const LIVE_CAPTURE_STRUCTURAL_EDIT_ERROR =
   "수집 중인 기록은 자막을 삭제·병합·분할할 수 없습니다. 멈춘 뒤에 수정하세요.";
 
+const ENTRY_EDIT_CONFLICT =
+  "다른 화면에서 자막이 변경되었습니다. 최신 기록을 확인한 뒤 다시 수정하세요.";
+
+function applyEntryEdit(
+  entries: SessionRecord["entries"],
+  edit: NonNullable<SessionContentPatch["entryEdit"]>,
+): SessionRecord["entries"] {
+  const current = entries.find((entry) => entry.id === edit.id);
+  if (!current) throwSessionStoreMutationError(ENTRY_EDIT_CONFLICT);
+
+  const equals = (left: unknown, right: unknown): boolean =>
+    JSON.stringify(left) === JSON.stringify(right);
+  const changes = edit.changes;
+  for (const field of Object.keys(changes) as (keyof typeof changes)[]) {
+    if (
+      edit.expected &&
+      !equals(current[field], edit.expected[field]) &&
+      !equals(current[field], changes[field])
+    ) {
+      throwSessionStoreMutationError(ENTRY_EDIT_CONFLICT);
+    }
+  }
+  return entries.map((entry) =>
+    entry === current
+      ? {
+          ...entry,
+          ...changes,
+          originalText:
+            changes.text !== undefined && changes.text !== entry.text
+              ? (entry.originalText ?? entry.text)
+              : entry.originalText,
+        }
+      : entry,
+  );
+}
+
 export async function saveSession(
   session: SessionRecord,
   options: {
@@ -202,13 +240,20 @@ export async function saveSession(
       if (
         options.skipIfStoredNewer &&
         latest &&
-        compareIsoTimestamps(latest.updatedAt, session.updatedAt) > 0
+        compareCaptureSnapshots(latest, session) >= 0
       ) {
         return latest;
       }
       const normalized = normalizeSessionRecord(
         {
           ...session,
+          captureUpdatedAt: session.captureUpdatedAt ?? session.updatedAt,
+          updatedAt:
+            options.skipIfStoredNewer &&
+            latest &&
+            compareIsoTimestamps(latest.updatedAt, session.updatedAt) > 0
+              ? latest.updatedAt
+              : session.updatedAt,
           status: session.status === "running" ? "saved" : session.status,
         },
         {
@@ -220,7 +265,9 @@ export async function saveSession(
     },
     {
       captureSnapshot: true,
-      clearQueuedUpToUpdatedAt: options.clearQueuedUpToUpdatedAt,
+      acknowledgedCapture: options.clearQueuedUpToUpdatedAt
+        ? { ...session, updatedAt: options.clearQueuedUpToUpdatedAt }
+        : session,
     },
   );
 }
@@ -261,13 +308,14 @@ export async function updateRunningSession(
       if (
         latest &&
         latest.status !== "running" &&
-        compareIsoTimestamps(latest.updatedAt, session.updatedAt) > 0
+        compareCaptureSnapshots(latest, session) > 0
       ) {
         return latest;
       }
       const normalized = normalizeSessionRecord(
         {
           ...session,
+          captureUpdatedAt: session.captureUpdatedAt ?? session.updatedAt,
           status: "running",
         },
         {
@@ -387,7 +435,24 @@ export async function updateSessionContent(
         throwSessionStoreMutationError(LIVE_CAPTURE_STRUCTURAL_EDIT_ERROR);
       }
 
-      return applySessionContentPatch(latest, patch, new Date().toISOString());
+      if (
+        patch.expectedEntries &&
+        (patch.expectedEntries.length !== latest.entries.length ||
+          patch.expectedEntries.some(
+            (entry, index) =>
+              serializeEntry(entry) !== serializeEntry(latest.entries[index]),
+          ))
+      ) {
+        throwSessionStoreMutationError(ENTRY_EDIT_CONFLICT);
+      }
+      const entries = patch.entryEdit
+        ? applyEntryEdit(latest.entries, patch.entryEdit)
+        : patch.entries;
+      return applySessionContentPatch(
+        latest,
+        { ...patch, entries },
+        new Date().toISOString(),
+      );
     },
     {
       editedMetadata: editedMetadataFields(patch),

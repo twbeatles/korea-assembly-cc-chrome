@@ -66,6 +66,8 @@ export interface SessionRecord {
    * 저장소가 구분한다. 내부용이라 JSON 내보내기·백업에는 넣지 않는다.
    */
   captureRevision?: number;
+  /** 마지막으로 반영한 수집 스냅샷 시각. 편집 시각과 분리한다. */
+  captureUpdatedAt?: string;
   /**
    * 사용자가 삭제·병합·분할로 없앤 자막 id. 값이 있으면(빈 배열 포함) 저장된 자막
    * 구성이 수집 스냅샷보다 우선한다. 내부용이라 JSON 내보내기·백업에는 넣지 않는다.
@@ -202,6 +204,7 @@ export function cloneSessionRecordForBackup(
   return {
     ...cloneSessionRecord(record),
     captureRevision: undefined,
+    captureUpdatedAt: undefined,
     removedEntryIds: undefined,
   };
 }

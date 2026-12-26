@@ -32,7 +32,7 @@
 
 현재 구조는 자동 버전 동기화가 없으므로 한 파일만 바꾸면 안 됩니다.
 
-현재 스토어 제출 준비 기준 버전은 `1.0.21`입니다(1.0.18은 제출 완료). 업로드·심사 제출은 별도 작업이며, 패키지 생성만으로 스토어 배포가 완료되지는 않습니다.
+현재 스토어 제출 준비 기준 버전은 `1.0.22`입니다. GitHub 릴리스에는 검증한 CWS ZIP을 첨부합니다. Chrome 웹 스토어 업로드·심사 제출은 별도 작업입니다.
 
 ## 3. 배포 전 검증
 
@@ -104,6 +104,8 @@ npm run verify:e2e
 - history 목록이 lineage summary 기준으로 표시되고, 즐겨찾기/핀/메모/삭제/export 작업이 lineage 전체 segment 에 적용되는지 확인
 - lineage export 예상 용량이 `8 MiB` 를 넘는 경우 `segment-001` suffix 기반 분할 저장 액션이 보이는지 확인
 - history `전체 JSON 백업` 과 `JSON 가져오기`(단일 세션 / bundle) 확인
+- 대용량 기록이 25 MiB 이하 파일들로 나뉘고, 모든 조각을 가져와야 해당 기록이 복원되는지 확인
+- 두 번째 백업 다운로드를 중단한 뒤 같은 탭에서 이어받을 때 첫 파일을 재요청하지 않는지 확인
 - history `전체 JSON 백업` 이 service worker `DOWNLOAD_REQUEST` 대형 본문 전달 없이 page Blob URL 다운로드로 시작되는지 확인
 - history `JSON 가져오기`에서 incoming `running` 레코드가 `saved`로 정규화되어 stale `수집 중` 배지가 남지 않는지 확인
 - history `전체 JSON 백업` / `JSON 가져오기` 중 현재 단계, 진행량, 취소 버튼이 노출되고 중복 JSON 작업만 잠기는지 확인
